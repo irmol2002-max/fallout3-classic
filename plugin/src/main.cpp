@@ -2455,8 +2455,8 @@ static int g_numSavedLights = 0;
 // A DirectInput scan code (FOSE's and the Mod Configuration Menu's key numbers; 256 and up are the mouse
 // buttons) as the Windows key code GetAsyncKeyState takes. 0 = no key. Either Alt, Ctrl or Shift will do.
 // shortcut: a US keyboard's key codes, so letters and punctuation follow the US layout, as [Keys] did up to
-// 0.1.5. Asking Windows (MapVirtualKey) would follow the player's layout, but next to GetAsyncKeyState that
-// is what virus scanners take for a keylogger: Nexus quarantined 0.1.6 for it.
+// 0.1.5. Asking Windows (MapVirtualKey) would follow the player's layout; left out since 0.1.6.1, when it was
+// suspected in an antivirus false positive (it was not the cause).
 static int VkFromScan(int scan)
 {
 	static const int mouse[] = { VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2 };
@@ -4115,12 +4115,13 @@ __declspec(dllexport) bool FOSEPlugin_Query(const FOSEInterface* fose, PluginInf
 
 __declspec(dllexport) bool FOSEPlugin_Load(const FOSEInterface* fose)
 {
-	// The game folder from the exe's own path: FOSEInterface::GetRuntimeDirectory came with FOSE 1.3, and on
-	// an older FOSE that slot is past the end of its interface, so the call crashed inside Load ("disabled,
-	// fatal error occurred while loading plugin", a GOG player's fose.log, Nexus 2026-12-18).
-	char exe[MAX_PATH] = "";
-	GetModuleFileNameA(nullptr, exe, MAX_PATH);
-	g_gameDir.assign(exe, strrchr(exe, '\\') ? strrchr(exe, '\\') + 1 : exe);
+	// The game folder. FOSEInterface::GetRuntimeDirectory came with FOSE 1.3: on an older FOSE that slot is past the
+	// end of its interface, and calling it crashed Load ("disabled, fatal error occurred while loading plugin", a
+	// GOG player's fose.log, Nexus 2026-12-18), so there the paths are relative to the working folder, the game's.
+	// Not the exe's path from GetModuleFileName: that, at load, is what BitDefender's Gen:Variant.Jaik heuristic
+	// took for malware in 0.1.6 and 0.1.6.1, and Nexus quarantined them (VirusTotal, 2026-12-19).
+	const char* dir = fose->foseVersion >= 0x01030020 ? fose->GetRuntimeDirectory() : nullptr;	// FOSE 1.3 beta 2
+	g_gameDir = dir ? dir : "";
 	g_log = fopen((g_gameDir + "isometric.log").c_str(), "w");
 	Log("isometric v%lu loaded; fose %08lX runtime %08lX imagebase %p",
 		kPluginVersion, fose->foseVersion, fose->runtimeVersion, GetModuleHandle(nullptr));
