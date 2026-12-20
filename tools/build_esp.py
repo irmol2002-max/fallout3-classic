@@ -116,9 +116,11 @@ end
 """
 NOT_RUNNING_TITLE = "Fallout 3 Classic is not running"
 NOT_RUNNING_TEXT = ("Fallout 3 Classic is installed, but its plugin (isometric.dll) is not running, so "
-                    "the mod does nothing.\n\nStart the game with fose_loader.exe in the game folder (FOSE 1.3 beta 2; "
-                    "the game's exe must be version 1.7.0.3). If you already do, open fose.log in the game folder: "
-                    "it should say that isometric.dll loaded correctly.")
+                    "the mod does nothing.\n\nStart the game with FOSE 1.3 beta 2: after the Anniversary Patcher that is "
+                    "Fallout3.exe itself (fose_loader.exe then says the version is unknown); an unpatched 1.7.0.3 copy "
+                    "starts with fose_loader.exe. If you already do, open fose.log in the game folder: "
+                    "it should say that isometric.dll loaded correctly. If it does and you still see this, please post "
+                    "isometric.log from the game folder with a bug report.")
 
 def compile_check_script():
     """SCDA bytes of CHECK_SOURCE. Locals: 1 timer (float), 2 warned (short); refs: 1 the GLOB, 2 the MESG."""

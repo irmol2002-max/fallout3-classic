@@ -2443,6 +2443,7 @@ static bool g_introRunning = false;	// opening quests CG00..CG03 still running
 static bool g_mapMouse = false;
 static bool g_lockKeys = false;
 static bool g_attackBlocked = true;
+static bool g_attackOnRelease = false;	// Attack is given back once the left button is up (the 1ST click would fire)
 static bool g_forwardHeld = false;
 static void* g_setupCell = nullptr;	// the cell the camera and light are currently set up for
 // Interior lighting data we changed, with the original values. A cell has its own block (+0x44) and
@@ -2841,13 +2842,16 @@ static void IsoOff(PlayerCharacter* player)
 	HudText(1, "");
 	for (const char* line : {
 		"EnableMouse",
-		"EnableControl 1", "EnableControl 2", "EnableControl 3", "EnableControl 4",
+		"EnableControl 1", "EnableControl 2", "EnableControl 3",
 		"EnableControl 6", "EnableControl 12", "EnableControl 13", "EnableControl 16",
 		"SetNumericGameSetting fAutoAimMaxDegrees 20",
 		"SetNumericGameSetting fAutoAimMaxDistance 2000",
 		"SetNumericGameSetting fAutoAimScreenPercentage -0.6",
 	})
 		RunConsoleLine(line);
+	// The bar's 1ST button switches on the press: in first person the same press, still held, was an attack
+	// and shot at whatever was in front (2026-12-19 footage). Attack comes back when the button is up.
+	g_attackOnRelease = true;
 	g_attackBlocked = false;
 	g_mapMouse = false;
 	g_lockKeys = false;
@@ -3659,11 +3663,22 @@ float ActorValue(TESObjectREFR* actor, UInt32 code)
 
 // The game's own condition functions, called through FOSE's command table by script name.
 static FOSECommandTableInterface* g_commands = nullptr;
+// FOSE before 1.3 beta 1 has no command table interface (its fose_whatsnew.txt): every condition read 0, so
+// no fight was ever seen and fights stayed real time (an Epic player on FOSE 1.2, Nexus 2026-12-19). Then
+// the exe's own table of script functions, which holds these vanilla ones (1.7.0.3: FOSE's CommandTable.cpp).
+static const CommandInfo* GameCommand(const char* name)
+{
+	static_assert(sizeof(CommandInfo) == 0x28, "the exe's table entry");
+	for (const CommandInfo* c = (const CommandInfo*)0x00F54B78; c < (const CommandInfo*)0x00F5A438; ++c)
+		if (c->longName && !_stricmp(c->longName, name)) return c;
+	return nullptr;
+}
 double Condition(const char* name, TESObjectREFR* ref, void* arg)
 {
 	static std::map<std::string, const CommandInfo*> cache;
 	const CommandInfo*& info = cache[name];
 	if (!info && g_commands) info = g_commands->GetByName(name);
+	if (!info && !g_commands && (info = GameCommand(name)) != nullptr) Log("condition %s: from the game's own table (no command table from the script extender)", name);
 	double result = 0;
 	if (info && info->eval) info->eval(ref, arg, nullptr, &result);
 	return result;
@@ -3926,6 +3941,16 @@ static void Tick()
 	// shortcut: the plain Windows arrow; a drawn cursor that changes per action comes in Phase 3.
 	// "DisableControl 4" (Attack) takes the left mouse button away from the game, menus included:
 	// nothing in a menu could be clicked. So it is lifted while a menu is open.
+	// Not on the release itself: given back in the frame the button came up, a press held half a second still
+	// fired once in Fallout 3 (12/188 to 11/188; a 150 ms click did not), so the button must stay up a while.
+	static DWORD buttonUpSince = 0;
+	if (GetAsyncKeyState(VK_LBUTTON) & 0x8000) buttonUpSince = 0;
+	else if (!buttonUpSince) buttonUpSince = GetTickCount();
+	if (g_attackOnRelease && (g_iso || (buttonUpSince && GetTickCount() - buttonUpSince > 300)))
+	{
+		if (!g_iso) RunConsoleLine("EnableControl 4");
+		g_attackOnRelease = false;
+	}
 	bool blockAttack = !MenuMode();
 	if (g_iso && blockAttack != g_attackBlocked) RunConsoleLine(blockAttack ? "DisableControl 4" : "EnableControl 4");
 	g_attackBlocked = blockAttack;
@@ -4007,24 +4032,37 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 								 : CallWindowProcA(g_oldWndProc, hwnd, msg, wp, lp);
 }
 
+// The game's own window, by its class. Any visible window of the process used to do: another plugin's window
+// shown first (a console, a splash) then got the tick timer instead, and the mode never ran while the
+// dll had loaded ("not running" box with nvse.log saying it loaded, Nexus 2026-12-19). out[1] != 0 takes any.
 static BOOL CALLBACK FindGameWindow(HWND hwnd, LPARAM out)
 {
 	DWORD pid = 0;
 	GetWindowThreadProcessId(hwnd, &pid);
 	if (pid != GetCurrentProcessId() || !IsWindowVisible(hwnd))
 		return TRUE;
+	char cls[64] = "";
+	GetClassNameA(hwnd, cls, sizeof(cls));
+	if (!((HWND*)out)[1] && strcmp(cls, "Fallout3"))
+	{
+		static HWND told = nullptr;
+		if (told != hwnd) { told = hwnd; Log("window %p class '%s' is not the game's, skipped", hwnd, cls); }
+		return TRUE;
+	}
 	*(HWND*)out = hwnd;
 	return FALSE;
 }
 
 static DWORD WINAPI HookWindowThread(LPVOID)
 {
-	HWND hwnd = nullptr;
-	while (!hwnd)
+	HWND found[2] = {};	// the window; nonzero second: take any visible one
+	for (int n = 0; !found[0]; ++n)
 	{
 		Sleep(100);
-		EnumWindows(FindGameWindow, (LPARAM)&hwnd);
+		found[1] = (HWND)(n >= 200);	// after 20 s without the game's class (renamed by some mod?): the old way
+		EnumWindows(FindGameWindow, (LPARAM)found);
 	}
+	HWND hwnd = found[0];
 	char cls[64] = "";
 	GetClassNameA(hwnd, cls, sizeof(cls));
 	Log("game window %p class '%s'", hwnd, cls);
@@ -4131,6 +4169,10 @@ __declspec(dllexport) bool FOSEPlugin_Load(const FOSEInterface* fose)
 	InstallCameraHook();
 	InstallProjectileHook();
 	g_commands = (FOSECommandTableInterface*)fose->QueryInterface(kInterface_CommandTable);
+#ifdef ISO_TEST_NO_COMMAND_TABLE
+	g_commands = nullptr;	// test build only: as an older FOSE
+#endif
+	if (!g_commands) Log("no command table from the script extender (FOSE before 1.3 beta 1?): conditions from the game's own table");
 	LoadConfig();
 	CloseHandle(CreateThread(nullptr, 0, HookWindowThread, nullptr, 0, nullptr));
 	return true;

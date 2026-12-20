@@ -1,6 +1,6 @@
 # Fallout 3 Classic
 
-Version 0.1.6, experimental. Plays Fallout 3 the way Fallout 1 and 2 played: a fixed top-down view at their own angle,
+Version 0.1.6.3, experimental. Plays Fallout 3 the way Fallout 1 and 2 played: a fixed top-down view at their own angle,
 turn-based fights with action points, and Fallout 3's own interface.
 
 **Project status:** I'm working on other projects too, but I keep patching this one as bugs are reported
@@ -12,6 +12,17 @@ and 13 major side quests. The opening (birth to the G.O.A.T.) and many remaining
 been played through end to end, and rough edges remain. If you run into tight clutter, awkward stairs,
 or elevated balcony switches, use the dedicated **1ST [F]** button on the HUD bar (or press **F**) to
 hop straight into First Person and right back. Keep a save from before you install it.
+
+## What's new in 0.1.6.3
+
+- Fixed: with FOSE 1.2 the camera worked but fights stayed real time (an Epic player's report). The
+  plugin now reads the game's own conditions itself when FOSE does not offer them.
+- Fixed: the bar's **1ST** button could fire a shot in first person when the click was held a moment.
+- Fixed: the mod could stay off ("Fallout 3 Classic is not running") with the plugin loaded, when another
+  plugin opened a window of its own first: the mod now hooks the game's own window.
+- The install notes and the "not running" message now say how to start a game patched with the
+  Anniversary Patcher: with `Fallout3.exe`, which loads FOSE by itself (`fose_loader.exe` then reports
+  an unknown version).
 
 ## What's new in 0.1.6
 
@@ -172,13 +183,15 @@ on by itself for the escape from Vault 101.
 - Fallout 3 for PC with its executable at version **1.7.0.3**. The Steam and GOG Game of the Year
   editions are 1.7.0.4; the Fallout Anniversary Patcher (Nexus Mods, Fallout 3, mod 24913) makes
   them 1.7.0.3.
-- **FOSE 1.3 beta 2**, from https://fose.silverlock.org/. Start the game with `fose_loader.exe`.
+- **FOSE 1.3 beta 2**, from https://fose.silverlock.org/. After the Anniversary Patcher, start the game with
+  `Fallout3.exe`: the patched exe loads FOSE by itself, and `fose_loader.exe` then reports an unknown
+  version. Only an older 1.7.0.3 copy that was never patched starts with `fose_loader.exe`.
 
 ## Install
 
 1. Copy this archive's `Data` folder over the game's `Data` folder.
 2. Add the line `Isometric.esp` to `%LOCALAPPDATA%\Fallout3\plugins.txt`, or tick it in your mod manager.
-3. Start the game with `fose_loader.exe` and load a save.
+3. Start the game with `Fallout3.exe` (patched game) or `fose_loader.exe` (unpatched 1.7.0.3), and load a save.
 
 It puts one menu file in `Data\menus`: the HUD (`Data\menus\main\hud_main_menu.xml`). Another
 interface mod that replaces the HUD will not work together with it.
@@ -192,8 +205,9 @@ independent: take either, both or neither.
 Then the plugin did not load. Since 0.1.3 the game also says so in a message box ("Fallout 3 Classic
 is not running") a few seconds after a save loads. Check, in this order:
 
-1. The game was started with `fose_loader.exe` (with Mod Organizer, run `fose_loader.exe` from inside it).
-   Steam's Play button and the game's launcher start the game without FOSE.
+1. The game was started with FOSE: after the Anniversary Patcher that is `Fallout3.exe` itself (not
+   `fose_loader.exe`, which then says the version is unknown); with Mod Organizer, run it from inside
+   Mod Organizer. The game's launcher starts the game without FOSE.
 2. `Data\FOSE\Plugins\isometric.dll` is really in the game folder (some mod managers, FOMM among them,
    put files elsewhere).
 3. Open `fose.log` in the game folder, next to `Fallout3.exe`. It should have a line ending
