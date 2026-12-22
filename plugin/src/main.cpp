@@ -2406,11 +2406,43 @@ static void TrackTick()
 	if (GetTickCount() >= g_trackUntil) g_trackUntil = 0;
 }
 
+// The player's look reads the mouse (or the pad's stick), then tests whether looking is switched off and throws
+// the movement away if so: yes in the top-down view, where the mouse only points. The console's "DisableMouse"
+// was to do this, but no script extender has that command: the mouse turned the character (Nexus, 2026-12-21).
+// In place of "test byte ptr [ebp+5DCh], 2"; the jump after it reads the zero flag, and nothing else may change.
+static __declspec(naked) void LookDisabledHook()
+{
+	__asm
+	{
+		cmp byte ptr g_iso, 0
+		jne off
+		test byte ptr [ebp + 0x5DC], 2
+		ret
+	off:
+		test esp, esp
+		ret
+	}
+}
+
+// Put in when the mode first starts.
+static void InstallLookHook()
+{
+	static bool done = false;
+	if (done) return;
+	done = true;
+	if (*(UInt32*)0x0077C285 == 0x05DC85F6 && *(UInt32*)0x0077C289 == 0x74020000)
+	{
+		WriteRelCall(0x0077C285, (UInt32)LookDisabledHook);
+		SafeWrite16(0x0077C28A, 0x9090);
+	}
+	else Log("look hook NOT installed: unexpected code at 0077C285");
+}
+
 // Game-side switches isometric mode needs. Console lines, so call from the tick only.
 static void IsoSetup()
 {
+	InstallLookHook();
 	static const char* lines[] = {
-		"DisableMouse",			// FOSE: the mouse no longer turns the player
 		"DisableControl 4",		// Attack: clicks are orders, the plugin presses Attack itself
 		"DisableControl 12",	// Jump: Space ends the turn
 		"DisableControl 13",	// Toggle POV: first person makes no sense here
@@ -2440,10 +2472,10 @@ static IsoConfig g_config;
 static bool g_wantIso = false;		// what the player asked for (ini, then the toggle key)
 static bool g_fpNavMode = false;	// true when switched into first person for tight-area navigation
 static bool g_introRunning = false;	// opening quests CG00..CG03 still running
-static bool g_mapMouse = false;
 static bool g_lockKeys = false;
 static bool g_attackBlocked = true;
 static bool g_attackOnRelease = false;	// Attack is given back once the left button is up (the 1ST click would fire)
+static bool g_firstOnRelease = false;	// first person is asked for once more when F is up
 static bool g_forwardHeld = false;
 static void* g_setupCell = nullptr;	// the cell the camera and light are currently set up for
 // Interior lighting data we changed, with the original values. A cell has its own block (+0x44) and
@@ -2768,7 +2800,6 @@ static void IsoOn(PlayerCharacter* player)
 	g_setupCell = nullptr;
 	IsoSetup();
 	g_attackBlocked = true;
-	g_mapMouse = false;
 	g_lockKeys = false;
 	// The engine's own first/third-person switch (found with "!watchplayer 5A8": it writes the
 	// wanted-state byte at +0x5AA; the camera update then sets bThirdPerson). 0 = third person.
@@ -2841,7 +2872,6 @@ static void IsoOff(PlayerCharacter* player)
 	HudText(0, "");
 	HudText(1, "");
 	for (const char* line : {
-		"EnableMouse",
 		"EnableControl 1", "EnableControl 2", "EnableControl 3",
 		"EnableControl 6", "EnableControl 12", "EnableControl 13", "EnableControl 16",
 		"SetNumericGameSetting fAutoAimMaxDegrees 20",
@@ -2852,8 +2882,8 @@ static void IsoOff(PlayerCharacter* player)
 	// The bar's 1ST button switches on the press: in first person the same press, still held, was an attack
 	// and shot at whatever was in front (2026-12-19 footage). Attack comes back when the button is up.
 	g_attackOnRelease = true;
+	g_firstOnRelease = true;
 	g_attackBlocked = false;
-	g_mapMouse = false;
 	g_lockKeys = false;
 	Log("mode: off (first person)");
 }
@@ -2910,7 +2940,16 @@ static void ModeTick()
 	bool zin = focused && ((GetAsyncKeyState(g_config.keyZoomIn) & 0x8000) || (GetAsyncKeyState(VK_ADD) & 0x8000));
 	bool zout = focused && ((GetAsyncKeyState(g_config.keyZoomOut) & 0x8000) || (GetAsyncKeyState(VK_SUBTRACT) & 0x8000));
 	bool map = focused && (GetAsyncKeyState(g_config.keyMinimap) & 0x8000);
-	if (toggle && !toggleWas) { g_wantIso = !g_wantIso; g_fpNavMode = false; }
+	if (toggle && !toggleWas && inGame && g_introRunning)
+	{
+		// The mode waits for the opening to end. The key did nothing one could see there, and each press quietly
+		// turned "on" into "off" for afterwards (DrNewb, Nexus, 2026-12-20: "f8 does nothing").
+		g_wantIso = true;
+		Log("mode: the toggle key during the opening");
+		((bool (__cdecl*)(const char*, UInt32, const char*, const char*, float, bool))0x0061B850)(
+			"Fallout 3 Classic: the view comes on by itself when the opening is over.", 0, nullptr, nullptr, 5, false);
+	}
+	else if (toggle && !toggleWas) { g_wantIso = !g_wantIso; g_fpNavMode = false; }
 	if (inGame && !g_introRunning && !MenuMode() && fp && !fpWas) IsoToggleFirstPerson(false);
 	if (g_iso && !MenuMode())
 	{
@@ -3836,16 +3875,6 @@ static void Tick()
 	// cursor there, so the Windows one is not shown on top of it (g_gameCursorShown).
 	g_pointerMenu = g_flatPipboy || (g_iso && (MenuVisible(kMenuType_Dialog) || MenuVisible(kMenuType_Message) || MenuVisible(kMenuType_Quantity)));	// not the terminal: its entries did not answer a copied pointer (tried 2026-11-24); it keeps the game's own cursor
 	g_gameCursorShown = g_iso && MenuVisible(kMenuType_Message) && !page && !MenuVisible(kMenuType_Dialog);
-	// The world map moves its own pointer (MM_WorldMapCursor) from the game's mouse input, which
-	// "DisableMouse" (IsoSetup) turns off so that the mouse does not turn the player: given back while
-	// the map page is open, where nothing turns.
-	bool wantMapMouse = g_iso && (MenuVisible(kMenuType_Map) || MenuVisible(kMenuType_LockPick));
-	if (wantMapMouse != g_mapMouse)
-	{
-		g_mapMouse = wantMapMouse;
-		if (g_mapMouse || g_iso) RunConsoleLine(g_mapMouse ? "EnableMouse" : "DisableMouse");	// the mode switched off with the page open has given everything back
-		Log("map: game mouse %s", g_mapMouse ? "on" : "off");
-	}
 	// The lock's torque is W, S, A or D (its help says so), and the mode disables Backward and the two
 	// strafes for its own walking: only W turned a lock (Anchorage's Field Storage, 2026-11-25). Given
 	// back while the lock-picking screen is open.
@@ -3950,6 +3979,21 @@ static void Tick()
 	{
 		if (!g_iso) RunConsoleLine("EnableControl 4");
 		g_attackOnRelease = false;
+	}
+	// F is the game's own camera switch too: it answered the same press after IsoOff had asked for first person,
+	// and left the camera behind the player (2 of 6 presses, 2026-12-21).
+	static DWORD firstUpSince = 0;
+	if (GetAsyncKeyState(g_config.keyFirstPerson) & 0x8000) firstUpSince = 0;
+	else if (!firstUpSince) firstUpSince = GetTickCount();
+	if (g_firstOnRelease && (g_iso || (firstUpSince && GetTickCount() - firstUpSince > 100)))
+	{
+		PlayerCharacter* player = PlayerCharacter::GetSingleton();
+		if (!g_iso && player && player->bThirdPerson)
+		{
+			((bool (__thiscall*)(PlayerCharacter*, char))0x00775430)(player, 1);
+			Log("mode: the game's own camera switch put third person back; first person asked for again");
+		}
+		g_firstOnRelease = false;
 	}
 	bool blockAttack = !MenuMode();
 	if (g_iso && blockAttack != g_attackBlocked) RunConsoleLine(blockAttack ? "DisableControl 4" : "EnableControl 4");

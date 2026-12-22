@@ -1,6 +1,6 @@
 # Fallout 3 Classic
 
-Version 0.1.6.3, experimental. Plays Fallout 3 the way Fallout 1 and 2 played: a fixed top-down view at their own angle,
+Version 0.1.6.5, experimental. Plays Fallout 3 the way Fallout 1 and 2 played: a fixed top-down view at their own angle,
 turn-based fights with action points, and Fallout 3's own interface.
 
 **Project status:** I'm working on other projects too, but I keep patching this one as bugs are reported
@@ -12,6 +12,13 @@ and 13 major side quests. The opening (birth to the G.O.A.T.) and many remaining
 been played through end to end, and rough edges remain. If you run into tight clutter, awkward stairs,
 or elevated balcony switches, use the dedicated **1ST [F]** button on the HUD bar (or press **F**) to
 hop straight into First Person and right back. Keep a save from before you install it.
+
+## What's new in 0.1.6.5
+
+- Fixed: moving the mouse turned your character on the spot in the top-down view. The mouse only points
+  there now; in first person it looks around as before.
+- Fixed: **F** (first person) could leave the camera behind your character instead.
+- **F8** during the opening now says that the view comes on by itself when the opening is over.
 
 ## What's new in 0.1.6.3
 
