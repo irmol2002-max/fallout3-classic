@@ -3836,6 +3836,27 @@ static DWORD WINAPI Watchdog(LPVOID)
 	}
 }
 
+// A yes/no setting of the game's ini held at a value for as long as asked; then the player's own comes back.
+struct HeldSetting
+{
+	const char* name;
+	UInt32 to;
+	bool held = false;
+	UInt32 was = 0;
+	HeldSetting(const char* n, UInt32 t) : name(n), to(t) {}
+	void Hold(bool hold)
+	{
+		Setting* setting = nullptr;
+		if (hold == held || !GetIniSetting(name, &setting) || !setting) return;
+		held = hold;
+		if (hold) was = setting->data.uint & 0xFF ? 1 : 0;
+		char line[96];
+		sprintf(line, "setini \"%s\" %lu", name, hold ? to : was);
+		RunConsoleLine(line);
+		Log("mode: %s", line);
+	}
+};
+
 static void Tick()
 {
 	if (!g_mainThread) { g_mainThread = GetCurrentThreadId(); CloseHandle(CreateThread(nullptr, 0, Watchdog, nullptr, 0, nullptr)); }
@@ -3961,6 +3982,10 @@ static void Tick()
 	TrackTick();
 	NpcLogTick();
 	ModeTick();
+	// After two minutes without a key the game sends its camera round the character. From above nothing shows it, but
+	// no Pip-Boy page opens until the player moves: the bar's INV, CHA, MAP and PIP were dead (2026-12-22).
+	static HeldSetting idleCamera("bDisableAutoVanityMode:General", 1);
+	idleCamera.Hold(g_iso);
 	CombatTick();
 	ExploreTick();
 	MinimapTick();
