@@ -1410,7 +1410,8 @@ static void SyncMenuCursor()
 static void PlacePipboyPages()
 {
 	static const struct { UInt32 type; const char* backdrop; } pages[] = {
-		{ kMenuType_Inventory, "IM_Background" }, { kMenuType_Stats, "background_layout" }, { kMenuType_Map, "MM_Background" } };
+		{ kMenuType_Inventory, "IM_Background" }, { kMenuType_Stats, "background_layout" }, { kMenuType_Map, "MM_Background" },
+		{ kMenuType_Repair, "RM_Background" } };
 	RECT client;
 	float width = GetClientRect(g_hwnd, &client) && client.bottom > 0 ? client.right * 960.0f / client.bottom : 1280;
 	for (const auto& page : pages)
@@ -1504,6 +1505,16 @@ __declspec(naked) static void ScissorHook()
 // 1280x720 the two spaces agree). The test's "cmp byte [esp+0x17], 0" (5 bytes, 0x00625259), reached
 // only with a rectangle, is replaced by a jump here: the rectangle on its stack is scaled as AdjustScissor
 // scales the drawn one, then the instruction is repeated (its flags are the next jump's).
+// The game then compares it with the pointer's place times the manager's +0x4D0 (4/3 at 16:9) when that byte is set:
+// drawn flat, that is one screen, so a list answered only where the two overlap (2026-12-21).
+static void __cdecl AdjustPickBounds(LONG* rect)
+{
+	AdjustScissor(rect);
+	UInt8* manager = *(UInt8**)0x01075B24;
+	if (g_flatPipboy && manager && ((UInt8*)rect)[0x17 - 0x20])
+		for (int i = 0; i < 4; i += 2) rect[i] = (LONG)(rect[i] * *(float*)(manager + 0x4D0));
+}
+
 __declspec(naked) static void PickBoundsHook()
 {
 	__asm
@@ -1511,7 +1522,7 @@ __declspec(naked) static void PickBoundsHook()
 		pushad
 		lea eax, [esp + 0x40]	// the rectangle at the caller's esp + 0x20, past the saved registers
 		push eax
-		call AdjustScissor
+		call AdjustPickBounds
 		add esp, 4
 		popad
 		cmp byte ptr [esp + 0x17], 0	// the replaced instruction

@@ -3,7 +3,7 @@
 # Data folder, with the README. Nothing is uploaded. Run tools\deploy.ps1 first (it builds everything).
 # Refuses to pack anything that is not on the list below: no game files, no FOSE files, no other
 # people's packs (isometric_skins), no test autoexec.
-param([string]$Version = "0.1.6.5")
+param([string]$Version = "0.1.6.6")
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
 $stage = Join-Path $root "dist\stage"
