@@ -1,6 +1,6 @@
 # Fallout 3 Isometric Mod
 
-Version 0.2.3, experimental. Plays Fallout 3 the way Fallout 1 and 2 played: a fixed top-down view at their own angle,
+Version 0.2.4, experimental. Plays Fallout 3 the way Fallout 1 and 2 played: a fixed top-down view at their own angle,
 turn-based fights with action points, and Fallout 3's own interface.
 
 **Project status:** I'm working on other projects too, but I keep patching this one as bugs are reported
@@ -12,6 +12,12 @@ and 13 major side quests. The opening (birth to the G.O.A.T.) and many remaining
 been played through end to end, and rough edges remain. If you run into tight clutter, awkward stairs,
 or elevated balcony switches, use the dedicated **1ST [F]** button on the HUD bar (or press **F**) to
 hop straight into First Person and right back. Keep a save from before you install it.
+
+## What's new in 0.2.4
+
+- Fixed: on a Fallout 3 without archive invalidation, as a fresh install is, the bottom bar and the quest tracker
+  never showed, and the Fallout 1 interface was full of "PipOS Error -26 [File Not Found]" (xFaLL3NighTx's report).
+  The mod finds its own files now whatever that setting says. Only this main file needs updating.
 
 ## What's new in 0.2.3
 

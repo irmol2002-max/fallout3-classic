@@ -4811,6 +4811,27 @@ static void InstallLoadHook()
 	else Log("load hook NOT installed: unexpected code at %08X", call);
 }
 
+// With bInvalidateOlderFiles=0 in its Fallout.ini, as a fresh Fallout 3 has it, the game takes a file its archives have
+// from there, and looks for pictures nowhere else: no bar and no quest tracker, and "PipOS Error -26 [File Not Found]"
+// all over the Fallout 1 interface (xFaLL3NighTx, 2026-12-23). This mod's own files are taken from the Data folder all
+// the same; every other file goes the game's way.
+static int __fastcall LookForFile(void* finder, void*, char* path, UInt32 flags, UInt32 types)
+{
+	auto look = (int (__thiscall*)(void*, char*, UInt32, UInt32))G(0x00BC7A40, 0x00AFE220);
+	const char* name = _strnicmp(path, "Data\\", 5) ? path : path + 5;
+	if (!_strnicmp(name, "Textures\\Interface\\Isometric\\", 29) || !_stricmp(name, "Menus\\main\\hud_main_menu.xml"))
+		if (int found = look(finder, path, 1, types)) return found;	// 1: not in the archives
+	return look(finder, path, flags, types);
+}
+
+static void InstallFileHook()
+{
+	const UInt32 finder = G(0x00BC7D50, 0x00AFE0D0), look = G(0x00BC7A40, 0x00AFE220);	// FileFinder's GetFileLocation calls LookForFile
+	for (UInt32 call = finder; call < finder + 0x150; ++call)
+		if (*(UInt8*)call == 0xE8 && call + 5 + *(SInt32*)(call + 1) == look) { WriteRelCall(call, (UInt32)LookForFile); return; }
+	Log("file hook NOT installed: unexpected code at %08X", finder);
+}
+
 static void Tick()
 {
 	if (!g_mainThread) { g_mainThread = GetCurrentThreadId(); CloseHandle(CreateThread(nullptr, 0, Watchdog, nullptr, 0, nullptr)); }
@@ -5250,6 +5271,7 @@ __declspec(dllexport) bool SE_PLUGIN(Load)(const SE_INTERFACE* se)
 	InstallCameraHook();
 	InstallProjectileHook();
 	InstallLoadHook();
+	InstallFileHook();
 	InstallPadHook();
 	g_commands = (GN(FOSECommandTableInterface, NVSECommandTableInterface)*)se->QueryInterface(kInterface_CommandTable);
 #ifdef ISO_TEST_NO_COMMAND_TABLE
