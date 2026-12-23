@@ -149,7 +149,7 @@ void OutlineTick()
 	if (!player || !player->parentCell) return;
 	bool inCombat = CombatWalkBudget() >= 0 || Condition("IsInCombat", player) != 0;
 	bool altHeld = HighlightKeyHeld();
-	TESObjectREFR* hovered = CombatPointedAt() ? CombatPointedAt() : ExploreHovered();
+	TESObjectREFR* hovered = CombatPointedAt() ? CombatPointedAt() : g_actionMode && g_playerTarget ? g_playerTarget : ExploreHovered();	// action mode: whoever the shots go at
 	bool stateChanged = (inCombat != wasInCombat) || (altHeld != wasAltHeld) || hovered != wasHovered;
 	if (!stateChanged && now - last < 200) return;
 	last = now;

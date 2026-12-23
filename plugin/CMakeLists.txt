@@ -27,10 +27,10 @@ set(FOSE_SRC
 )
 
 # Pure-logic self-check: built first and run; a failed check fails the build.
-add_executable(turns_test test/turns_test.cpp test/nav_test.cpp)
+add_executable(turns_test test/turns_test.cpp test/nav_test.cpp test/tactics_test.cpp)
 add_custom_command(TARGET turns_test POST_BUILD COMMAND turns_test)
 
-set(PLUGIN_SRC src/main.cpp src/minimap.cpp src/watch.cpp src/combat.cpp src/explore.cpp src/ray.cpp src/skin.cpp src/hud.cpp src/outline.cpp src/talk.cpp src/version.rc)
+set(PLUGIN_SRC src/main.cpp src/minimap.cpp src/watch.cpp src/combat.cpp src/explore.cpp src/ray.cpp src/skin.cpp src/hud.cpp src/fo1.cpp src/outline.cpp src/talk.cpp src/version.rc)
 add_library(isometric SHARED ${PLUGIN_SRC} ${FOSE_SRC})
 add_dependencies(isometric turns_test)
 target_include_directories(isometric PRIVATE src ${FOSE_ROOT} ${FOSE_ROOT}/fose ${FOSE_ROOT}/fose/fose)

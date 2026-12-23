@@ -14,3 +14,7 @@
 
 // The script extender's plugin folder, where the plugin, its ini and its add-on files live.
 #define PLUGIN_DIR GN("Data\\FOSE\\Plugins\\", "Data\\NVSE\\Plugins\\")
+// xNVSE's DisableControl also stops the plugin's own TapControl unless it is told to block only the player's
+// presses (mask 1), which is all FOSE's ever blocks: in New Vegas the Attack the plugin pressed never fired
+// (2026-12-18). Appended to every "DisableControl n".
+#define PLAYER_ONLY GN("", " 1")

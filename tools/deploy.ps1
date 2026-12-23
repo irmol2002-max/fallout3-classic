@@ -4,7 +4,8 @@ param(
     [switch]$Remove,
     [switch]$NoBuild,
     [string]$Autoexec = "",   # name of a file in tools\autoexec to install as isometric_autoexec.txt; empty = none
-    [switch]$Classic,         # also install the optional Fallout 1-style interface add-on (without it, it is taken out)
+    [switch]$Classic,         # also install the metal Fallout 1-style add-on of 0.1.3 to 0.1.6.7, no longer packed: to test beside -Fo1
+    [switch]$Fo1,             # also install the optional Fallout 1 interface, every menu (without it, it is taken out)
     [switch]$Trimetric,       # also install the optional trimetric camera add-on (without it, it is taken out)
     [switch]$Square,          # also install the optional isometric camera add-on, the square view (0.1.5)
     [switch]$NV,              # New Vegas: isometric_nv.dll under xNVSE, its own menus and esp, no FO3MCM page
@@ -31,6 +32,11 @@ $retired = @("menus\dialog\dialog_menu.xml", "menus\options\start_menu.xml", "me
       "page_window", "inv_window", "pause_window", "level_window", "save_window", "options_window",
       "ring", "ring_thin") | ForEach-Object {
         if ($_ -like "*\*") { $_ } else { "textures\interface\isometric\$_.dds" } }
+function Remove-Fo1 {
+    $data = Split-Path (Split-Path $plugins)
+    foreach ($f in "menus\isometric\fo1", "textures\interface\isometric\fo1") { Remove-Item (Join-Path $data $f) -Recurse -ErrorAction SilentlyContinue }
+    Remove-Item (Join-Path $data "textures\fonts\fo1_*") -ErrorAction SilentlyContinue
+}
 function Remove-Retired { foreach ($r in $retired) { Remove-Item (Join-Path (Split-Path (Split-Path $plugins)) $r) -ErrorAction SilentlyContinue } }
 
 if ($Remove) {
@@ -43,6 +49,7 @@ if ($Remove) {
         }
     }
     Remove-Retired
+    Remove-Fo1
     Remove-Item (Join-Path (Split-Path (Split-Path $plugins)) "textures\interface\isometric\classic") -Recurse -ErrorAction SilentlyContinue
     Remove-Item (Join-Path $plugins "isometric_trimetric.ini") -ErrorAction SilentlyContinue
     Remove-Item (Join-Path $plugins "isometric_square.ini") -ErrorAction SilentlyContinue
@@ -86,10 +93,20 @@ python (Join-Path $root "tools\build_menus.py") $(if ($NV) { "nv" }) | Out-Host
 if ($LASTEXITCODE) { throw "menu build failed" }
 # (menus_build also holds the textures those files use, under textures\interface\isometric.)
 Copy-Item (Join-Path $menusBuilt "*") (Split-Path (Split-Path $plugins)) -Recurse -Force
-# The optional Fallout 1-style interface: its own folder of pictures, there only with -Classic.
+# The metal add-on of earlier versions (players may still have it): its own folder of pictures, there only with -Classic.
 $classicDir = Join-Path (Split-Path (Split-Path $plugins)) "textures\interface\isometric\classic"
 Remove-Item $classicDir -Recurse -ErrorAction SilentlyContinue
 if ($Classic) { Copy-Item (Join-Path $root "menus_build_classic\*") (Split-Path (Split-Path $plugins)) -Recurse -Force }
+# The optional full Fallout 1 interface: its own folders of menus and pictures and its fonts, there only with -Fo1.
+$data = Split-Path (Split-Path $plugins)
+Remove-Fo1
+if ($Fo1)
+{
+    python (Join-Path $root "tools\fo1_menus.py") $(if ($NV) { "nv" }) | Out-Host
+    if ($LASTEXITCODE) { throw "Fallout 1 menu build failed" }
+    Copy-Item (Join-Path $root "menus_build_fo1\textures") $data -Recurse -Force
+    Copy-Item (Join-Path $root "$(if ($NV) { 'menus_build_fo1_nv' } else { 'menus_build_fo1' })\menus") $data -Recurse -Force
+}
 # The optional trimetric camera: one small ini next to the plugin's, there only with -Trimetric.
 Remove-Item (Join-Path $plugins "isometric_trimetric.ini") -ErrorAction SilentlyContinue
 if ($Trimetric) { Copy-Item (Join-Path $root "plugin\isometric_trimetric.ini") $plugins -Force }
@@ -117,4 +134,4 @@ if (-not $NV -and (Test-Path $music) -and -not (Test-Path $to)) {   # (not tried
 $ax = Join-Path $plugins "isometric_autoexec.txt"
 Remove-Item $ax -ErrorAction SilentlyContinue
 if ($Autoexec) { Copy-Item (Join-Path $root "tools\autoexec\$Autoexec") $ax -Force }
-"deployed to $plugins" + $(if ($Autoexec) { " (autoexec: $Autoexec)" }) + $(if ($Classic) { " with the Fallout 1-style add-on" }) + $(if ($Trimetric) { " with the trimetric camera add-on" }) + $(if ($Square) { " with the isometric camera add-on" })
+"deployed to $plugins" + $(if ($Autoexec) { " (autoexec: $Autoexec)" }) + $(if ($Classic) { " with the Fallout 1-style add-on" }) + $(if ($Fo1) { " with the full Fallout 1 interface" }) + $(if ($Trimetric) { " with the trimetric camera add-on" }) + $(if ($Square) { " with the isometric camera add-on" })

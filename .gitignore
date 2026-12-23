@@ -8,3 +8,5 @@ menus_build/
 menus_build_classic/
 dist/
 __pycache__/
+menus_build_fo1/
+menus_build_fo1_nv/

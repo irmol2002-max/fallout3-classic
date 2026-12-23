@@ -7,6 +7,9 @@
 #include "turns.h"
 #include "fose/GameExtraData.h"
 #include "fose/GameMenus.h"
+#include "fose_common/SafeWrite.h"
+#include <d3d9types.h>
+#include <tuple>
 #include <algorithm>
 #include <cstdarg>
 #include <set>
@@ -14,6 +17,22 @@
 #include <string>
 
 bool g_combatEnabled = true;
+bool g_tactics = false;
+
+// tactics_play.h, at the end of this file: the tactics mode's own fight, on this file's roster and turn order.
+static bool TacFight();		// one is running
+static bool TacInstall();	// its hooks; false: not in this game
+static bool TacBusy();		// someone is walking or striking in it
+static bool TacBegin();	// false: not a fight for it, and it is the turn mode's
+static void TacJoin(TESObjectREFR* ref);
+static void TacLetGo(TESObjectREFR* ref);
+static void TacOver();
+static void TacTick();
+static void TacLaunched(bool onTarget);
+static bool TacStrike(TESObjectREFR* ref, TESObjectREFR* target, int penalty, const char* part, const char* bone, float extra);
+static int TacChance(TESObjectREFR* shooter, TESObjectREFR* target, int penalty);
+static float TacSeen(TESObjectREFR* shooter, TESObjectREFR* target);
+static void TacHover(const float hit[3]);
 
 namespace {
 
@@ -28,6 +47,7 @@ float kInventoryAP = 4;		// opening the inventory on your turn, once a turn (Fal
 float kBaseAP = 5, kAPPerAgility = 0.5f;	// action points a turn: base + Agility x this, rounded down
 float kHitBase = 30, kHitPerSkill = 1.2f, kHitPerMetre = 1.5f;	// chance to hit, see HitChance
 float kACPerAP = 1;		// armour class for each action point the player leaves unspent (Fallout 1: 1)
+float kCoverPenalty = 40;	// tactics mode: off the chance for a target that is all but covered; half of it, half covered
 float kEnemyTurnSpeed = 1;	// game clock rate during enemy turns (console "sgtm"); 1 = normal (the default, user 2026-12-17), 2 = Fallout 1's quicker turns
 float g_spareAP = 0;		// AP the player left at the end of their last turn: armour until their next
 const DWORD kTurnTimeoutMs = 8000;	// longest an NPC turn may last
@@ -254,6 +274,7 @@ int HitChance(TESObjectREFR* player, TESObjectREFR* target, int penalty = 0)
 {
 	TESObjectWEAP* weapon = Weapon(player);
 	if (!weapon || weapon->eWeaponType <= TESObjectWEAP::kWeapType_TwoHandMelee) return 0;
+	if (TacFight()) return (std::max)(1, TacChance(player, target, penalty));
 	float metres = Distance2D(target, player->posX, player->posY) / kUnitsPerAP;
 	float chance = kHitBase + kHitPerSkill * ActorValue(player, weapon->weaponSkill) - kHitPerMetre * metres - penalty;
 	return (int)(chance < 5 ? 5 : chance > 95 ? 95 : chance);
@@ -335,6 +356,7 @@ static bool LineBlocked(TESObjectREFR* shooter, TESObjectREFR* target, float fro
 // edge covered them to the waist (2026-11-24). *head = the bone to aim at when only the head shows.
 static bool AimBlocked(TESObjectREFR* shooter, TESObjectREFR* target, const char** head = nullptr)
 {
+	if (TacFight()) { if (head) *head = nullptr; return TacSeen(shooter, target) <= 0; }
 	UInt8* node = SceneNode(target);
 	float* bound = node ? *(float**)(node + 0x20) : nullptr;
 	float from[3] = { shooter->posX, shooter->posY, shooter->posZ + 83 };
@@ -422,6 +444,16 @@ const char* PartNode(TESObjectREFR* actor, int type)
 	return vats ? vats : PartString(actor, type, 0x04);
 }
 
+// The roll for a shot. A miss turns the projectile aside (MissAngle; main.cpp reads it).
+static bool RollShot(TESObjectREFR* shooter, TESObjectREFR* target, int chance)	// true: a miss
+{
+	g_shotChance = chance;
+	bool miss = chance > 0 && rand() % 100 >= chance;
+	g_lift = 0;
+	g_deflect = miss ? MissAngle(Distance2D(target, shooter->posX, shooter->posY), &g_lift) : 0;
+	return miss;
+}
+
 // The player attacks: turns to the target, rolls the shot and presses Attack on the next tick.
 // part = the body part aimed at (null for a plain attack), node = its bone.
 void Attack(TESObjectREFR* target, int chance, const char* part, const char* node)
@@ -439,11 +471,7 @@ void Attack(TESObjectREFR* target, int chance, const char* part, const char* nod
 		Queue("SetActorsAI 1", target);
 		g_thawed.push_back(target);
 	}
-	// The roll for a shot. A miss turns the projectile aside (MissAngle; main.cpp reads it).
-	g_shotChance = chance;
-	bool miss = chance > 0 && rand() % 100 >= chance;
-	g_lift = 0;
-	g_deflect = miss ? MissAngle(Distance2D(target, player->posX, player->posY), &g_lift) : 0;
+	bool miss = RollShot(player, target, chance);
 	Log("combat: player attacks %08X%s%s (bone %s), chance %d, %s", target->refID, part ? " in the " : "", part ? part : "",
 		node ? node : "-", chance, miss ? "miss" : "on target");
 	std::string name = RefName(target)[0] ? RefName(target) : "the enemy";
@@ -497,6 +525,20 @@ static const char* OffScreenSide(TESObjectREFR* ref)
 	return text;
 }
 
+void Sync();
+static void BreakOff(const char* why)	// ends a fight in which nobody can get at anybody (see g_truce)
+{
+	Log("combat: %s; the fight is broken off", why);
+	HudLog("Nobody can get at anybody. The fight breaks off.");
+	g_quietRounds = g_harmlessRounds = 0;
+	g_truce = true;
+	g_truceHealth = ActorValue(Player(), 16);
+	g_trucePos[0] = Player()->posX; g_trucePos[1] = Player()->posY;
+	for (const Combatant& e : g_turns.All())
+		if (e.team != 0 && e.alive) g_turns.Kill(e.id);
+	Sync();
+}
+
 // Sets the game up for whoever the scheduler now says is acting, and holds whoever acted before.
 void Sync()
 {
@@ -504,6 +546,7 @@ void Sync()
 	{
 		// Fight over: let everyone go.
 		for (auto& r : g_refs) if (LookupFormByID(r.first) == r.second) Release(r.second);	// not one the game has removed (its memory is freed)
+		TacOver();
 		Log("combat: over after round %d", g_turns.Round());
 		HudLog("Combat is over.");
 		SetClock(1);
@@ -534,15 +577,7 @@ void Sync()
 		g_roundHarm = false;
 		if (g_quietRounds >= 3 || g_harmlessRounds >= 6)
 		{
-			Log("combat: %s; the fight is broken off", g_quietRounds >= 3 ? "nobody has struck for three rounds" : "nobody has been hurt for six rounds");
-			HudLog("Nobody can get at anybody. The fight breaks off.");
-			g_quietRounds = g_harmlessRounds = 0;
-			g_truce = true;
-			g_truceHealth = ActorValue(Player(), 16);
-			g_trucePos[0] = Player()->posX; g_trucePos[1] = Player()->posY;
-			for (const Combatant& e : g_turns.All())
-				if (e.team != 0 && e.alive) g_turns.Kill(e.id);
-			Sync();
+			BreakOff(g_quietRounds >= 3 ? "nobody has struck for three rounds" : "nobody has been hurt for six rounds");
 			return;
 		}
 		g_playerStruck = false;
@@ -622,6 +657,12 @@ static bool After(TESObjectREFR* a)	// a's target is the player or is in the fig
 	return target && (target == Player() || g_refs.count(target->refID));
 }
 
+static void HoldFighter(TESObjectREFR* ref)	// the turn mode's hold: until its turn
+{
+	if (ref != Player()) CalmStyle(ref);
+	Hold(ref);
+}
+
 void StartCombat(bool playerFighting)
 {
 	std::vector<Combatant> list;
@@ -673,8 +714,8 @@ void StartCombat(bool playerFighting)
 	g_refs[player->refID] = player;
 	for (auto& r : g_refs)
 	{
-		if (r.second != player) CalmStyle(r.second);
-		Hold(r.second);
+		if (g_tactics) break;	// TacBegin
+		HoldFighter(r.second);
 	}
 	g_turns.Begin(list);
 	g_currentId = 0;
@@ -687,7 +728,7 @@ void StartCombat(bool playerFighting)
 	HudLog((begins + ".").c_str());
 	g_health.clear();
 	g_limbs.clear();
-	Sync();
+	if (!g_tactics || !TacBegin()) Sync();
 }
 
 void FinishTurn()
@@ -745,7 +786,7 @@ void CombatLoadRules(const char* iniPath)
 		{ "UnitsPerAP", &kUnitsPerAP }, { "VatsCostPerAP", &kVatsPerAP }, { "ReloadAP", &kReloadAP },
 		{ "InventoryAP", &kInventoryAP }, { "BaseAP", &kBaseAP }, { "APPerAgility", &kAPPerAgility },
 		{ "HitBase", &kHitBase }, { "HitPerSkill", &kHitPerSkill }, { "HitPerMetre", &kHitPerMetre },
-		{ "ACPerAP", &kACPerAP }, { "EnemyTurnSpeed", &kEnemyTurnSpeed }, { "BurstSeconds", &kBurstSeconds },
+		{ "ACPerAP", &kACPerAP }, { "CoverPenalty", &kCoverPenalty }, { "EnemyTurnSpeed", &kEnemyTurnSpeed }, { "BurstSeconds", &kBurstSeconds },
 	};
 	for (auto& rule : rules)
 	{
@@ -754,6 +795,8 @@ void CombatLoadRules(const char* iniPath)
 		if (text[0] && atof(text) > 0) *rule.value = (float)atof(text);	// zero or junk keeps the default (several are divisors)
 	}
 }
+
+TESForm* CombatWeapon(TESObjectREFR* actor) { return Weapon(actor); }
 
 std::string CombatWeaponName(TESObjectREFR* actor)
 {
@@ -768,15 +811,18 @@ float CombatShotDeflection(float* lift)
 {
 	float now = g_deflect;
 	*lift = g_lift;
-	if (g_burstUntil)
+	if (TacFight()) TacLaunched(now == 0);
+	TESObjectREFR* shooter = TacShooter() ? TacShooter() : Player(), *target = TacShooter() ? TacShotAt() : g_playerTarget;
+	TESObjectWEAP* weapon = shooter != Player() ? Weapon(shooter) : nullptr;
+	if (g_burstUntil || (weapon && weapon->IsAutomatic()))
 	{
 		// The burst's time runs from its first round: raising the weapon first can take longer than the
 		// whole burst (the first attack of a fight fired one round, logged as "burst of 0").
-		if (!g_burstRounds) g_burstUntil = GetTickCount() + (DWORD)(kBurstSeconds * 1000);
+		if (g_burstUntil && !g_burstRounds) g_burstUntil = GetTickCount() + (DWORD)(kBurstSeconds * 1000);
 		++g_burstRounds;
 		bool miss = g_shotChance > 0 && rand() % 100 >= g_shotChance;
 		g_lift = 0;
-		g_deflect = miss ? MissAngle(g_playerTarget ? Distance2D(g_playerTarget, Player()->posX, Player()->posY) : 600, &g_lift) : 0;
+		g_deflect = miss ? MissAngle(target ? Distance2D(target, shooter->posX, shooter->posY) : 600, &g_lift) : 0;
 	}
 	return now;
 }
@@ -796,7 +842,7 @@ float CombatEnemyShot(TESObjectREFR* shooter, float* lift)
 {
 	*lift = 0;
 	TESObjectREFR* player = Player();
-	if (!g_turns.Active() || !shooter || shooter == player || IsBadReadPtr(shooter, 0x40)) return 0;
+	if (!g_turns.Active() || TacFight() || !shooter || shooter == player || IsBadReadPtr(shooter, 0x40)) return 0;
 	Combatant* c = g_turns.Find(shooter->refID);
 	if (!c || c->team == 0 || !Enemy(shooter)) return 0;	// one on the player's side shoots at someone else: the game's own aim
 	TESObjectWEAP* weapon = Weapon(shooter);
@@ -874,6 +920,11 @@ void CombatShootThing(TESObjectREFR* thing)
 	int chance = HitChance(player, thing);
 	if (chance == 0) { HudLog("Only a gun reaches it from here."); return; }
 	Log("combat: the player fires at %08X %s", thing->refID, name);
+	if (TacFight())
+	{
+		if (TacBusy()) return;
+		g_turns.Spend(AttackAP(player));	// the turn mode takes it as the attack starts
+	}
 	if (!g_turns.Active()) g_thingShotAt = now;
 	Attack(thing, chance, nullptr, nullptr);
 }
@@ -937,6 +988,11 @@ void CombatAimChoose(int row)
 		HudLog("Not enough action points.");
 		return;
 	}
+	if (TacFight())
+	{
+		if (!TacBusy()) TacStrike(player, target, part.penalty, PartString(target, part.type, 0x1C) ? PartString(target, part.type, 0x1C) : part.name, PartNode(target, part.type), kAimedAP);
+		return;
+	}
 	g_turns.Spend(kAimedAP);	// the attack's own cost is taken when the attack starts (CombatFrame)
 	std::string name = PartString(target, part.type, 0x1C) ? PartString(target, part.type, 0x1C) : part.name;
 	for (char& ch : name) ch = (char)tolower(ch);
@@ -963,12 +1019,20 @@ void CombatHover(const float hit[3])
 	g_pointedAt = now;
 	g_hoverPoint[0] = hit[0];
 	g_hoverPoint[1] = hit[1];
+	if (TacFight()) TacHover(hit);
+}
+
+bool CombatPlayerHasGun()	// not fists, not a blade or a bat
+{
+	TESObjectWEAP* weapon = Player() ? Weapon(Player()) : nullptr;
+	return weapon && weapon->eWeaponType > TESObjectWEAP::kWeapType_TwoHandMelee;
 }
 
 float CombatWalkBudget()
 {
 	if (!g_turns.Active()) return -1;
 	Combatant* c = g_turns.Current();
+	if (TacFight()) return c->team == 0 ? 1.0f : 0.0f;	// it walks by hexes: only whose turn it is
 	return c->team == 0 ? c->ap * kUnitsPerAP : 0;
 }
 
@@ -1035,9 +1099,22 @@ bool CombatClick(float hit[3], bool pressed)
 	return true;
 }
 
+static bool FightersTalk()	// anyone in the fight says something; looked at ten times a second
+{
+	static DWORD checked = 0;
+	static bool talking = false;
+	if (GetTickCount() - checked <= 100) return talking;
+	checked = GetTickCount();
+	talking = false;
+	for (const Combatant& e : g_turns.All())
+		if (e.alive && g_refs[e.id] && LookupFormByID(e.id) == g_refs[e.id] && g_refs[e.id]->baseForm && g_refs[e.id]->baseForm->typeID == kForm_NPC
+			&& Condition("IsTalking", g_refs[e.id]) != 0) { talking = true; break; }
+	return talking;
+}
+
 void CombatFrame()
 {
-	if (!g_turns.Active() || !g_currentId) return;
+	if (!g_turns.Active() || !g_currentId || TacFight()) return;
 	Combatant* c = g_turns.Current();
 	if (c->id != g_currentId) return;	// the tick has not set this turn up yet
 	TESObjectREFR* ref = g_refs[c->id];
@@ -1059,20 +1136,7 @@ void CombatFrame()
 	// ("NPCs on helium" in their combat taunts, a player's report 2026-12-16): normal time while anyone in
 	// the fight is talking. People only: a creature's hisses and growls count as talking too, and a radroach's
 	// turn ran at normal speed nearly throughout.
-	if (c->team != 0 && kEnemyTurnSpeed != 1)
-	{
-		static DWORD talkChecked = 0;
-		static bool talking = false;
-		if (now - talkChecked > 100)
-		{
-			talkChecked = now;
-			talking = false;
-			for (const Combatant& e : g_turns.All())
-				if (e.alive && g_refs[e.id] && LookupFormByID(e.id) == g_refs[e.id] && g_refs[e.id]->baseForm && g_refs[e.id]->baseForm->typeID == kForm_NPC
-					&& Condition("IsTalking", g_refs[e.id]) != 0) { talking = true; break; }
-		}
-		SetClock(talking ? 1 : kEnemyTurnSpeed);
-	}
+	if (c->team != 0 && kEnemyTurnSpeed != 1) SetClock(FightersTalk() ? 1 : kEnemyTurnSpeed);
 
 	// Movement costs AP by distance. A jump of more than 500 units in a frame is a teleport, not a walk.
 	float moved = Distance2D(ref, g_lastPos[0], g_lastPos[1]);
@@ -1133,11 +1197,11 @@ void CombatFrame()
 
 	bool players = c->team == 0;
 	if (players && g_pointedAt && HitChance(ref, g_pointedAt) > 0 && AimBlocked(ref, g_pointedAt))
-		Status("%s - your aim is blocked", RefName(g_pointedAt)[0] ? RefName(g_pointedAt) : "Enemy");
+		Status(Fo1() ? "%s - aim blocked" : "%s - your aim is blocked", RefName(g_pointedAt)[0] ? RefName(g_pointedAt) : "Enemy");
 	else if (players && g_pointedAt && HitChance(ref, g_pointedAt) > 0)
-		Status("%s - %d%% to hit, %.0f AP", RefName(g_pointedAt)[0] ? RefName(g_pointedAt) : "Enemy", HitChance(ref, g_pointedAt), AttackAP(ref));
+		Status(Fo1() ? "%s - %d%%, %.0f AP" : "%s - %d%% to hit, %.0f AP", RefName(g_pointedAt)[0] ? RefName(g_pointedAt) : "Enemy", HitChance(ref, g_pointedAt), AttackAP(ref));
 	else if (players && g_pointedAt)
-		Status(MeleeGap(ref, g_pointedAt) > 0 ? "%s - walk up and attack, %.0f AP and the way" : "%s - attack, %.0f AP", RefName(g_pointedAt)[0] ? RefName(g_pointedAt) : "Enemy", AttackAP(ref));
+		Status(MeleeGap(ref, g_pointedAt) > 0 ? Fo1() ? "%s - walk up, %.0f AP+" : "%s - walk up and attack, %.0f AP and the way" : "%s - attack, %.0f AP", RefName(g_pointedAt)[0] ? RefName(g_pointedAt) : "Enemy", AttackAP(ref));
 	else if (players)
 	{
 		// What walking to the point under the pointer would cost, as Fallout 1 shows on its cursor.
@@ -1145,7 +1209,8 @@ void CombatFrame()
 		// route's length (main.cpp plans it on the click) if that misleads in play.
 		float cost = ceilf(Distance2D(ref, g_hoverPoint[0], g_hoverPoint[1]) / kUnitsPerAP);
 		// Whole points left, as the lights show: 2.96 read "3 AP left" and a 3 point attack was refused.
-		if (cost > c->ap) Status("Your turn - %.0f AP left - too far to walk", floorf(c->ap));
+		if (Fo1()) Status(cost > c->ap ? "Too far to walk" : "Walk here: %.0f AP", cost);	// a short line, and the points left are its lamps
+		else if (cost > c->ap) Status("Your turn - %.0f AP left - too far to walk", floorf(c->ap));
 		else Status("Your turn - %.0f AP left - walk here: %.0f", floorf(c->ap), cost);
 	}
 	else
@@ -1276,6 +1341,30 @@ void CombatTick()
 	// A thing fired at outside a fight is the target for that shot only, cleared once it is done: a stale
 	// pointer would steer (and read) a later shot after the thing is gone.
 	if (g_thingShotAt && !g_turns.Active() && !g_wantAttack && GetTickCount() - g_thingShotAt > 6000) { g_playerTarget = nullptr; g_thingShotAt = 0; }
+	// Action mode: the fire button is held (main.cpp's ActionStance). A holstered weapon is drawn first. An
+	// automatic has Attack given back and the left button held for it (256 in FOSE's numbers): pressed every
+	// tick instead, an assault rifle fired 3 rounds a second, not 8 (2026-12-19). Anything else gets a press
+	// every 150 ms: held, a gun fires once and a blade makes its power attack.
+	{
+		static DWORD drawAt = 0, pressAt = 0;
+		static bool held = false;
+		DWORD t = GetTickCount();
+		bool firing = g_actionFire && g_iso && Player(), out = firing && Condition("IsWeaponOut", Player()) != 0;
+		TESObjectWEAP* weapon = out ? Weapon(Player()) : nullptr;
+		bool hold = weapon && weapon->IsAutomatic();
+		if (hold != held)
+		{
+			held = hold;
+			RunConsoleLine(hold ? "EnableControl 4" : "ReleaseKey 256");
+			if (hold) RunConsoleLine("HoldKey 256");
+			else if (g_iso && !MenuMode()) RunConsoleLine("DisableControl 4" PLAYER_ONLY);	// in a menu, and with the mode off, Attack is the game's again
+		}
+		if (firing && !out)
+		{
+			if (t - drawAt > 1500) { drawAt = t; RunConsoleLine("TapControl 7"); }
+		}
+		else if (firing && !hold && t - pressAt >= 150) { pressAt = t; RunConsoleLine("TapControl 4"); }
+	}
 	if (g_wantAttack)
 	{
 		// A holstered weapon is drawn first (control 7, Ready Item): pressing Attack would only draw it,
@@ -1312,6 +1401,7 @@ void CombatTick()
 		Log("combat: burst of %d round(s)", g_burstRounds);
 		g_burstUntil = 0;
 	}
+	if (TacFight()) TacTick();
 	HudText(0, g_status.c_str());
 
 	// Opening the inventory on your own turn costs action points, once a turn; with too few left it
@@ -1379,12 +1469,14 @@ void CombatTick()
 	// before anything below touches it.
 	std::vector<UInt32> gone;
 	for (const Combatant& c : g_turns.All())
-		if (c.alive && c.team != 0 && (LookupFormByID(c.id) != g_refs[c.id] || (g_refs[c.id]->flags & 0x20))) gone.push_back(c.id);
+		if (c.alive && c.team != 0 && (LookupFormByID(c.id) != g_refs[c.id] || (g_refs[c.id]->flags & 0x820))) gone.push_back(c.id);	// deleted, or disabled by a script
 	for (UInt32 id : gone)
 	{
 		Log("combat: %08X is gone from the game; out of the fight", id);
 		if (g_playerTarget == g_refs[id]) g_playerTarget = nullptr;
 		g_thawed.erase(std::remove(g_thawed.begin(), g_thawed.end(), g_refs[id]), g_thawed.end());
+		TacLetGo(g_refs[id]);
+		if (LookupFormByID(id) == g_refs[id]) Release(g_refs[id]);	// a script may bring it back
 		g_turns.Kill(id);
 	}
 	// Deaths, and whether the enemy now acting is really fighting.
@@ -1404,13 +1496,19 @@ void CombatTick()
 			const char* victim = RefName(ref)[0] ? RefName(ref) : "the enemy";
 			TESObjectREFR* actor = acting && g_refs.count(acting->id) ? g_refs[acting->id] : nullptr;
 			char line[96];
-			const char* givenBack = c.team == 0 && acting && health > 0 ? GiveBackBlow(acting, actor, before->second - health) : nullptr;
+			const char* givenBack = c.team == 0 && acting && health > 0 && !TacFight() ? GiveBackBlow(acting, actor, before->second - health) : nullptr;
 			if (givenBack) sprintf(line, "%s misses.", actor && actor != ref && RefName(actor)[0] ? RefName(actor) : "The enemy");
 			else if (c.team == 0 && actor && actor != ref && RefName(actor)[0] && Enemy(actor)) sprintf(line, "%s hits you for %.0f.", RefName(actor), before->second - health);
 			else if (c.team == 0) sprintf(line, "You are hit for %.0f.", before->second - health);	// it landed after the attacker's turn ended
 			else if (acting && acting->team == 0 && ref == g_playerTarget) sprintf(line, "You hit %s for %.0f.", victim, before->second - health);	// only the one aimed at: Tom Holden, shot by guards a floor away, was "hit" by the player
 			else sprintf(line, "%s is hit for %.0f.", victim, before->second - health);
 			HudLog(line);
+			if (TacFight())
+			{
+				char lost[16];
+				sprintf(lost, "-%.0f", before->second - health);
+				HudFloat(c.id, lost);
+			}
 			Log("combat: %s%s%s", line, givenBack ? " (given back: " : "", givenBack ? givenBack : "");	// for tests: the bar's log is not in the file
 		}
 		g_health[c.id] = health;
@@ -1437,6 +1535,7 @@ void CombatTick()
 			// Its AI back at once: an actor held with its AI off runs no OnDeath block, and the game's death
 			// scripts set quest stages (General Jingwei's "Kill General Jingwei" waited for the fight's end,
 			// and Anchorage's dead dissolve before then, 2026-11-25).
+			TacLetGo(ref);
 			Release(ref);
 			g_turns.Kill(c.id);
 		}
@@ -1463,18 +1562,19 @@ void CombatTick()
 		Combatant* acting = g_turns.Current();
 		TESObjectREFR* sought = acting && acting->team != 0 && acting->alive ? CombatTargetOf(g_refs[acting->id]) : nullptr;
 		for (TESObjectREFR* a : NearbyActors())
-			if (!g_turns.Find(a->refID) && !g_scripted.count(a->refID) && Distance2D(a, Player()->posX, Player()->posY) < kJoinRadius && Fighting(a) && (After(a) || a == sought))
+			if (!g_turns.Find(a->refID) && !g_scripted.count(a->refID) && Distance2D(a, Player()->posX, Player()->posY) < kJoinRadius
+				&& ((Fighting(a) && (After(a) || a == sought)) || (TacFight() && Condition("GetDead", a) == 0 && (Condition("GetPlayerTeammate", a) != 0 || (Fighting(a) && Hostile(a, Player()))))))	// held in a tactics fight, nobody takes a target by himself
 			{
 				g_turns.Add(MakeCombatant(a, 1));
 				g_refs[a->refID] = a;
 				Enemy(a);	// asked now, while it has its target
-				CalmStyle(a);
-				Hold(a);
+				if (TacFight()) TacJoin(a);
+				else HoldFighter(a);
 				Log("combat: %08X joins", a->refID);
 				if (RefName(a)[0]) HudLog((std::string(RefName(a)) + " joins the fight.").c_str());
 			}
 	}
-	Sync();
+	if (!TacFight()) Sync();	// TacTick sets its own turns up
 }
 
 void CombatStop()
@@ -1513,5 +1613,15 @@ void CombatReset()
 	g_wantAttack = false;
 	g_burstUntil = 0;
 	g_thawed.clear();
+	TacOver();
 	Status("");
 }
+
+bool CombatTactics(bool on)	// ini [Combat] Mode=Tactics, between fights; false: not to be had
+{
+	g_tactics = on && TacInstall();
+	if (!g_tactics) TacOver();
+	return g_tactics == on;
+}
+
+#include "tactics_play.h"

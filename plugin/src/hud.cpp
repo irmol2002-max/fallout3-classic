@@ -34,17 +34,15 @@ bool Classic()
 	return found != 0;
 }
 
-static Tile* Bar()
+// A part of the mod's in the look in use: the full Fallout 1 interface's (its HUD file alone has those), the metal
+// add-on's or the plain one.
+static Tile* Look(const char* part)
 {
 	Tile* root = HudRoot();
-	return root ? root->GetChild(Classic() ? "IsoBarClassic" : "IsoBar") : nullptr;
+	return root ? root->GetChild((std::string(part) + (Fo1() ? "Fo1" : Classic() ? "Classic" : "")).c_str()) : nullptr;
 }
-
-static Tile* Aim()
-{
-	Tile* root = HudRoot();
-	return root ? root->GetChild(Classic() ? "IsoAimClassic" : "IsoAim") : nullptr;
-}
+static Tile* Bar() { return Look("IsoBar"); }
+static Tile* Aim() { return Look("IsoAim"); }
 
 // Fallout 3's own HUD parts that the bar replaces are not drawn while the mode is on: the health bar
 // with its compass, the action point bar with the ammunition count, the "E) Open" prompt, the
@@ -52,8 +50,6 @@ static Tile* Aim()
 // shows SNEAK and RAD, and its log reports experience gained). Called every frame just before the menus are drawn. It sets the "not drawn"
 // bit of each part's scene node (tile +0x2C, node flags +0x30); the parts' own "visible" values are
 // left alone, because on these the game keeps flags in them (seen with "!hudtree").
-static float Trait(Tile* tile, UInt32 id);
-
 void HudBeforeDraw()
 {
 	static bool hiding = false;
@@ -105,6 +101,19 @@ void HudBeforeDraw()
 // What the game's hidden parts would have shown: health as numbers, and the weapon in hand with its
 // ammunition count, which is read from the game's own (hidden) text so that it is exactly what the
 // game would show.
+static std::string AmmoText()	// "8/36", or nothing
+{
+	Tile* root = HudRoot();
+	if (Tile* points = root ? root->GetChild("ActionPoints") : nullptr)
+		for (tList<Tile::ChildNode>::Iterator it = points->childList.Begin(); !it.End(); ++it)
+		{
+			Tile::Value* value = *it && it->child ? it->child->GetValue(kTileValue_string) : nullptr;
+			Tile::Value* shown = value ? it->child->GetValue(kTileValue_visible) : nullptr;
+			if (value && value->str && strchr(value->str, '/') && (!shown || shown->num != 0)) return value->str;
+		}
+	return "";
+}
+
 static std::string Stats(std::string* weapon)
 {
 	TESObjectREFR* player = PlayerCharacter::GetSingleton();
@@ -112,19 +121,13 @@ static std::string Stats(std::string* weapon)
 	if (!player || !root) return "";
 	char text[64];
 	float health = ActorValue(player, 16), share = (float)Condition("GetHealthPercentage", player);
-	sprintf(text, "HP %.0f/%.0f  AC %d", health, share > 0.01f ? health / share : health, CombatPlayerAC());
+	sprintf(text, g_actionMode ? "HP %.0f/%.0f" : "HP %.0f/%.0f  AC %d", health, share > 0.01f ? health / share : health, CombatPlayerAC());
 	std::string stats = text;
 	*weapon = CombatWeaponName(player).substr(0, 16);
-	if (Tile* points = root->GetChild("ActionPoints"))
-		for (tList<Tile::ChildNode>::Iterator it = points->childList.Begin(); !it.End(); ++it)
-		{
-			Tile::Value* value = *it && it->child ? it->child->GetValue(kTileValue_string) : nullptr;
-			Tile::Value* shown = value ? it->child->GetValue(kTileValue_visible) : nullptr;
-			if (value && value->str && strchr(value->str, '/') && (!shown || shown->num != 0))
-				*weapon += std::string(" ") + value->str;
-		}
-	char cost[32];
-	sprintf(cost, "  (%.0f AP)", CombatAttackAP(player));	// Fallout 1's hand slot showed what using it cost
+	std::string ammo = AmmoText();
+	if (!ammo.empty()) *weapon += " " + ammo;
+	char cost[32] = "";
+	if (!g_actionMode) sprintf(cost, "  (%.0f AP)", CombatAttackAP(player));	// Fallout 1's hand slot showed what using it cost
 	*weapon += cost;
 	return stats;
 }
@@ -133,24 +136,16 @@ static std::string Stats(std::string* weapon)
 // text ("8/36"); -1 when the game shows no count (fists, a blade).
 int HudAmmo()
 {
-	Tile* root = HudRoot();
-	Tile* points = root ? root->GetChild("ActionPoints") : nullptr;
-	if (!points) return -1;
-	for (tList<Tile::ChildNode>::Iterator it = points->childList.Begin(); !it.End(); ++it)
-	{
-		Tile::Value* value = *it && it->child ? it->child->GetValue(kTileValue_string) : nullptr;
-		Tile::Value* shown = value ? it->child->GetValue(kTileValue_visible) : nullptr;
-		int loaded = 0, reserve = 0;
-		if (value && value->str && (!shown || shown->num != 0) && sscanf(value->str, "%d/%d", &loaded, &reserve) == 2) return loaded + (std::max)(reserve, 0);	// the reserve can read negative ("12/-12" after the rounds were taken away by script)
-	}
-	return -1;
+	int loaded = 0, reserve = 0;
+	if (sscanf(AmmoText().c_str(), "%d/%d", &loaded, &reserve) != 2) return -1;
+	return loaded + (std::max)(reserve, 0);	// the reserve can read negative ("12/-12" after the rounds were taken away by script)
 }
 
-static float Trait(Tile* tile, UInt32 id) { return ((float (__thiscall*)(Tile*, UInt32))G(0x00BECF40, 0x00A011B0))(tile, id); }
-static void SetNumber(Tile* tile, UInt32 id, float value) { CALL_MEMBER_FN(tile, SetFloatValue)(id, value, true); }
+float Trait(Tile* tile, UInt32 id) { return ((float (__thiscall*)(Tile*, UInt32))G(0x00BECF40, 0x00A011B0))(tile, id); }
+void SetNumber(Tile* tile, UInt32 id, float value) { CALL_MEMBER_FN(tile, SetFloatValue)(id, value, true); }
 
 // Text is set only when it changes: the game lays the text out again on every set.
-static void SetText(Tile* parent, const char* name, const std::string& text)
+void SetText(Tile* parent, const char* name, const std::string& text)
 {
 	static std::map<Tile*, std::string> shown;
 	Tile* tile = parent->GetChild(name);
@@ -163,7 +158,7 @@ static std::deque<std::string> g_events;	// the last things that happened, newes
 // How many characters fit across the bar's log (about 700 units, up to the buttons) in the HUD's font.
 // shortcut: a count of characters, not their real widths (the font is not monospaced): the limit leaves
 // room for a line of wide letters. Measure the text if lines still run over or break too early.
-static size_t BarChars() { return Classic() ? 40 : 44; }	// the metal bar's log screen is narrower (about 550 units)
+static size_t BarChars() { return Fo1() ? 27 : Classic() ? 40 : 44; }	// the metal bar's log screen is narrower (about 550 units), Fallout 1's narrower still
 
 // A message for the bar's log. One too long for the screen goes on to the next line, broken at a space
 // (it ran on over the weapon's screen before, user 2026-11-23).
@@ -178,7 +173,8 @@ void HudLog(const char* text)
 	for (char& c : rest)
 	{
 		unsigned char u = (unsigned char)c;
-		c = u == 0x91 || u == 0x92 ? 39 : u == 0x93 || u == 0x94 ? 34 : u == 0x96 || u == 0x97 ? '-' : u == 0x85 ? '.' : c;	// 39, 34: the plain quotes
+		c = u == '\n' ? ' ' :	// a hint's own line breaks are for its narrower box
+			u == 0x91 || u == 0x92 ? 39 : u == 0x93 || u == 0x94 ? 34 : u == 0x96 || u == 0x97 ? '-' : u == 0x85 ? '.' : c;	// 39, 34: the plain quotes
 	}
 	const size_t limit = BarChars();
 	while (!rest.empty())
@@ -190,7 +186,7 @@ void HudLog(const char* text)
 			if (cut == std::string::npos || cut < limit / 2) cut = limit;	// one long word: cut it
 		}
 		g_events.push_back(rest.substr(0, cut));
-		if (g_events.size() > 3) g_events.pop_front();
+		if (g_events.size() > 6) g_events.pop_front();
 		rest.erase(0, rest.find_first_not_of(' ', cut) == std::string::npos ? rest.size() : rest.find_first_not_of(' ', cut));
 	}
 }
@@ -208,13 +204,17 @@ static std::string FitStatus(std::string status)
 }
 
 static const char* g_pending = nullptr;	// a button's console line, run on the next tick
+static int g_dataPage = 1;				// the page the Data button is to open on (0 local map, 1 world map, 2 quests, 3 notes, 4 radio); -1 the last one
 
 // A button of the bar and what it does. TapKey takes DirectInput key codes: 59 to 61 are F1 to F3,
 // the game's own keys for the three Pip-Boy pages.
 static const struct { const char* tile; const char* line; } kButtons[] = {
 	{ "IsoBtnInv", "TapKey 60" },	// F2: items
 	{ "IsoBtnCha", "TapKey 59" },	// F1: stats
-	{ "IsoBtnMap", "TapKey 61" },	// F3: data, which opens on the maps
+	{ "IsoBtnMap", "TapKey 61" },	// F3: data
+	{ "IsoBtnPip", "TapKey 61" },	// (the last three are only on Fallout 1's bar)
+	{ "IsoBtnOpt", "TapKey 1" },	// Esc: the pause menu
+	{ "IsoBtnReload", "TapKey 19" },	// R
 	{ "IsoBtnFirst", nullptr },		// switch to first person for tight navigation
 	{ "IsoBtnEnd", nullptr },		// end the turn
 };
@@ -237,7 +237,7 @@ static int ButtonAt(Tile* panel, const std::vector<std::string>& names, float ux
 		bool over = *onPanel && Trait(tile, kTileValue_visible) != 0 && tx >= 0 && ty >= 0
 			&& tx <= Trait(tile, kTileValue_width) && ty <= Trait(tile, kTileValue_height);
 		if (Tile* glow = tile->GetChild("over"))	// the button lights up under the pointer
-			if ((Trait(glow, kTileValue_alpha) != 0) != over) SetNumber(glow, kTileValue_alpha, over ? 70.0f : 0.0f);
+			if ((Trait(glow, kTileValue_alpha) != 0) != over) SetNumber(glow, kTileValue_alpha, !over ? 0.0f : Fo1() ? 255.0f : 70.0f);
 		if (over) at = (int)i;
 	}
 	return at;
@@ -245,6 +245,14 @@ static int ButtonAt(Tile* panel, const std::vector<std::string>& names, float ux
 
 static float g_clientHeight = 720;	// window height in pixels, last seen by the mouse code
 static const int kAimRows = 6;
+
+// The bar lies over this point of the window (pixels).
+bool HudCovers(float x, float y)
+{
+	bool on = false;
+	if (Tile* bar = Bar()) ButtonAt(bar, {}, x * 960 / g_clientHeight, y * 960 / g_clientHeight, &on);
+	return on;
+}
 
 bool HudMouse(float x, float y, float clientHeight, bool pressed)
 {
@@ -271,6 +279,7 @@ bool HudMouse(float x, float y, float clientHeight, bool pressed)
 	int at = ButtonAt(bar, names, x * units, y * units, &onBar);
 	if (at >= 0 && pressed)
 	{
+		g_dataPage = !Fo1() ? 1 : !strcmp(kButtons[at].tile, "IsoBtnMap") ? 0 : 2;	// Fallout 1: MAP is the automap, PIP opens on the quests
 		if (kButtons[at].line) g_pending = kButtons[at].line;
 		else if (!strcmp(kButtons[at].tile, "IsoBtnFirst")) IsoToggleFirstPerson(true);
 		else CombatEndTurn();
@@ -284,10 +293,12 @@ bool HudMouse(float x, float y, float clientHeight, bool pressed)
 // (Tile::ReadXML 0x00BF37B0, the one FOSE's GameTiles.cpp names), into its GLOW_BRANCH. They press the
 // pages' own keys, as the bar's buttons do. The open page's button has a box round it, the one under the
 // pointer a fainter one. Hidden on the 3D Pip-Boy, which has its own buttons.
+static const struct { const char* tile; UInt32 page; const char* line; } kTabs[] = {
+	{ "IsoTabStats", kMenuType_Stats, "TapKey 59" }, { "IsoTabItems", kMenuType_Inventory, "TapKey 60" }, { "IsoTabData", kMenuType_Map, "TapKey 61" },
+	{ "IsoTabDone", 0, "TapKey 15" } };	// Tab puts the Pip-Boy away (the full Fallout 1 interface's DONE)
+
 static void PipTabsTick()
 {
-	static const struct { const char* tile; UInt32 page; const char* line; } kTabs[] = {
-		{ "IsoTabStats", kMenuType_Stats, "TapKey 59" }, { "IsoTabItems", kMenuType_Inventory, "TapKey 60" }, { "IsoTabData", kMenuType_Map, "TapKey 61" } };
 	static bool wasDown = false;
 	bool down = GetForegroundWindow() == g_hwnd && (GetAsyncKeyState(VK_LBUTTON) & 0x8000);
 	bool pressed = down && !wasDown;
@@ -295,7 +306,7 @@ static void PipTabsTick()
 	static Tile* failed = nullptr;	// the page the file could not be read into (not tried again, nor logged)
 	for (const auto& page : kTabs)
 	{
-		Menu* menu = MenuVisible(page.page) ? (Menu*)InterfaceManager::GetMenuByType(page.page) : nullptr;
+		Menu* menu = page.page && MenuVisible(page.page) ? (Menu*)InterfaceManager::GetMenuByType(page.page) : nullptr;
 		Tile* root = menu ? (Tile*)menu->GN(tileMenu, tile) : nullptr;
 		Tile* glow = root ? root->GetChild("GLOW_BRANCH") : nullptr;
 		if (!glow) continue;
@@ -318,7 +329,7 @@ static void PipTabsTick()
 		for (const auto& tab : kTabs)
 		{
 			Tile* button = tabs->GetChild(tab.tile);
-			if (!button) continue;
+			if (!button || Trait(button, kTileValue_visible) == 0) continue;
 			float tx = bx - Trait(button, kTileValue_x), ty = by - Trait(button, kTileValue_y);
 			bool over = tx >= 0 && ty >= 0 && tx <= Trait(button, kTileValue_width) && ty <= Trait(button, kTileValue_height);
 			bool open = tab.page == page.page;
@@ -327,13 +338,29 @@ static void PipTabsTick()
 				for (const char* side : { "top", "bottom", "left", "right" })
 					if (Tile* line = box->GetChild(side))
 						if (Trait(line, kTileValue_alpha) != alpha) SetNumber(line, kTileValue_alpha, alpha);
+			if (Tile* lit = button->GetChild("over"))
+				if ((Trait(lit, kTileValue_alpha) != 0) != (open || over)) SetNumber(lit, kTileValue_alpha, open || over ? 255.0f : 0.0f);
 			if (over && pressed && !open)
 			{
 				Log("pip-boy: %s button", tab.tile);
 				g_pending = tab.line;
+				g_dataPage = Fo1() ? -1 : 1;
 			}
 		}
 	}
+}
+
+// The pad's shoulders: from the open Pip-Boy page to the one before (-1) or after it (1). False: no flat page is open.
+bool HudPageStep(int way)
+{
+	for (int i = 0; g_flatPipboy && i < 3; ++i)
+	{
+		if (!MenuVisible(kTabs[i].page)) continue;
+		g_pending = kTabs[(i + way + 3) % 3].line;
+		g_dataPage = Fo1() ? -1 : 1;
+		return true;
+	}
+	return false;
 }
 
 // The aimed-shot panel (the "IsoAim" block of the HUD file): shown while the combat code has it open.
@@ -639,19 +666,56 @@ static void QuestLogTick(bool shown)
 	SetNumber(log, kTileValue_y, box[3] * 960 + 8);
 }
 
+// What Fallout 1's bar shows its own way: the weapon's picture, cost and rounds in its slot, health and armour class
+// on counters, and the boxes over the bar for sneaking and radiation.
+static void Fo1Bar(Tile* bar)
+{
+	TESObjectREFR* player = PlayerCharacter::GetSingleton();
+	if (!player) return;
+	char text[24];
+	SetText(bar, "IsoBarHP", Counter((std::min)(999, (int)ActorValue(player, 16)), 3));
+	SetText(bar, "IsoBarAC", Counter((std::min)(999, CombatPlayerAC()), 3));
+	sprintf(text, "AP %.0f", CombatAttackAP(player));
+	SetText(bar, "IsoBarCost", g_actionMode ? "" : text);
+	SetText(bar, "IsoBarAmmo", AmmoText());
+	if (Tile* icon = bar->GetChild("IsoBarIcon"))
+	{
+		static std::string shown;
+		const char* path = IconPath(CombatWeapon(player));
+		std::string now = path ? path : "Interface\\Isometric\\Fo1\\none.dds";
+		if (now != shown) CALL_MEMBER_FN(icon, SetStringValue)(kTileValue_filename, (shown = now).c_str(), true);
+	}
+	float rads = ActorValue(player, 54);
+	const bool on[] = { Condition("IsSneaking", player) != 0, rads >= 1 };
+	int at = 0;
+	for (int i = 0; i < 2; ++i)
+		if (Tile* flag = bar->GetChild(i ? "IsoBarFlags1" : "IsoBarFlags0"))
+		{
+			SetNumber(flag, kTileValue_visible, on[i] ? 1.0f : 0.0f);
+			if (!on[i]) continue;
+			SetNumber(flag, kTileValue_x, 246.0f * at++);	// side by side from the bar's left end, as in Fallout 2
+			sprintf(text, i ? "RADIATED %.0f" : "SNEAK", rads);
+			SetText(flag, "word", text);
+		}
+	// New Vegas's own warnings (H2O, FOD, SLP, RAD, LMB), which the game puts where its health bar was: on the log
+	if (Tile* needs = HudRoot()->GetChild("HardcoreMode"))
+	{
+		SetNumber(needs, kTileValue_x, Trait(bar, kTileValue_x) + 246.0f * at + 74.0f);	// its words end at their x
+		SetNumber(needs, kTileValue_y, Trait(bar, kTileValue_y) - 37.0f);	// 11 into its plate
+	}
+}
+
 void HudTick(const std::string& status)
 {
 	if (g_pending)
 	{
-#ifdef GAME_NV
-		// New Vegas's Data page opens on the tab used last, Fallout 3's F3 on the map: the world map tab is set
-		// first (InterfaceManager::SetMapPageNumber 0x0070B870; tabs 0 local map, 1 world map, ... 4 radio).
-		if (!strcmp(g_pending, "TapKey 61")) ((void (__thiscall*)(void*, char))0x0070B870)(InterfaceManager::GetSingleton(), 1);
-#endif
+		// The Data page opens on the tab used last, the radio if need be: the one wanted is set first (InterfaceManager::SetMapPageNumber).
+		if (g_dataPage >= 0 && !strcmp(g_pending, "TapKey 61")) ((void (__thiscall*)(void*, char))G(0x0061E040, 0x0070B870))(InterfaceManager::GetSingleton(), (char)g_dataPage);
 		RunConsoleLine(g_pending);
 		g_pending = nullptr;
 	}
 	PipTabsTick();
+	if (Fo1()) Fo1Tick();
 	Tile* bar = Bar();
 	if (!bar) return;
 	HudCornerTick(HudRoot());
@@ -669,7 +733,7 @@ void HudTick(const std::string& status)
 #endif
 	SetNumber(bar, kTileValue_visible, g_iso && !talking ? 1.0f : 0.0f);
 	FloatTick(HudRoot(), !talking);
-	if (Tile* head = Classic() ? HudRoot()->GetChild("IsoHeadClassic") : nullptr)	// the add-on's frame round the talking head
+	if (Tile* head = Look("IsoHead"))	// an add-on's frame round the talking head
 		SetNumber(head, kTileValue_visible, TalkActive() ? 1.0f : 0.0f);
 	AimPanelTick();
 	RingTick(g_iso && !talking);
@@ -698,7 +762,7 @@ void HudTick(const std::string& status)
 	{
 		float width = client.right * 960.0f / client.bottom;
 		SetNumber(bar, kTileValue_x, (width - Trait(bar, kTileValue_width)) / 2);
-		SetNumber(bar, kTileValue_y, 960 - Trait(bar, kTileValue_height) - 14);
+		SetNumber(bar, kTileValue_y, 960 - Trait(bar, kTileValue_height) - (Fo1() ? 0 : 14));
 		if (Tile* aim = Aim())
 		{
 			SetNumber(aim, kTileValue_x, (width - Trait(aim, kTileValue_width)) / 2);
@@ -706,18 +770,20 @@ void HudTick(const std::string& status)
 		}
 	}
 
-	// Three lines of events, the newest at the bottom, and under them the live line.
+	// Three lines of events (six on Fallout 1's bar), the newest at the bottom, and under them the live line.
 	char name[16];
-	for (int i = 0; i < 3; ++i)
+	const int lines = Fo1() ? 6 : 3;
+	for (int i = 0; i < lines; ++i)
 	{
-		int at = (int)g_events.size() - 3 + i;
+		int at = (int)g_events.size() - lines + i;
 		sprintf(name, "IsoBarLine%d", i);
 		SetText(bar, name, at >= 0 ? g_events[at] : "");
 	}
 	SetText(bar, "IsoBarStatus", FitStatus(status));
 	std::string weapon;
 	SetText(bar, "IsoBarStats", Stats(&weapon));
-	SetText(bar, "IsoBarWeapon", weapon);
+	SetText(bar, "IsoBarWeapon", Fo1() ? CombatWeaponName(PlayerCharacter::GetSingleton()).substr(0, 24) : weapon);
+	if (Fo1()) Fo1Bar(bar);
 
 	// What the hidden sneak, radiation and experience meters told: SNEAK and RAD at the right of the
 	// live line, and a log line for experience gained. Actor values: 24 experience, 54 rads.
@@ -764,9 +830,10 @@ static void DumpTile(Tile* tile, int depth)
 {
 	Tile::Value* text = tile->GetValue(kTileValue_string);
 	Tile::Value* visible = tile->GetValue(kTileValue_visible);
-	Log("hud:%*s%s%s%s visible %.0f", depth * 2 + 1, "", tile->name.m_data ? tile->name.m_data : "?",
-		text && text->str && text->str[0] ? " = " : "", text && text->str ? text->str : "", visible ? visible->num : -1.0f);
-	if (depth < 4)
+	Log("hud:%*s%s%s%s visible %.0f alpha %.0f at %.0f %.0f size %.0f %.0f user1 %.0f", depth * 2 + 1, "", tile->name.m_data ? tile->name.m_data : "?",
+		text && text->str && text->str[0] ? " = " : "", text && text->str ? text->str : "", visible ? visible->num : -1.0f, Trait(tile, kTileValue_alpha), Trait(tile, kTileValue_x), Trait(tile, kTileValue_y),
+		Trait(tile, kTileValue_width), Trait(tile, kTileValue_height), Trait(tile, kTileValue_user1));
+	if (depth < 5)
 		for (tList<Tile::ChildNode>::Iterator it = tile->childList.Begin(); !it.End(); ++it)
 			if (*it && it->child) DumpTile(it->child, depth + 1);
 }
@@ -775,4 +842,12 @@ void HudDumpTree()
 {
 	UInt8* hud = *(UInt8**)G(0x010762B4, 0x011D96C0);
 	if (Tile* root = hud ? *(Tile**)(hud + 4) : nullptr) DumpTile(root, 0);
+}
+
+// "!tiles <menu type, hex> <tile>": the same for a tile of an open menu.
+void MenuDumpTile(UInt32 type, const char* name)
+{
+	Menu* menu = MenuVisible(type) ? (Menu*)InterfaceManager::GetMenuByType(type) : nullptr;
+	Tile* root = menu ? (Tile*)menu->GN(tileMenu, tile) : nullptr;
+	if (Tile* from = root && *name ? FindTile(root, name, 9) : root) DumpTile(from, 0);
 }

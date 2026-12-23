@@ -1,6 +1,6 @@
 # Fallout 3 Classic
 
-Version 0.1.6.7, experimental. Plays Fallout 3 the way Fallout 1 and 2 played: a fixed top-down view at their own angle,
+Version 0.2.0, experimental. Plays Fallout 3 the way Fallout 1 and 2 played: a fixed top-down view at their own angle,
 turn-based fights with action points, and Fallout 3's own interface.
 
 **Project status:** I'm working on other projects too, but I keep patching this one as bugs are reported
@@ -12,6 +12,34 @@ and 13 major side quests. The opening (birth to the G.O.A.T.) and many remaining
 been played through end to end, and rough edges remain. If you run into tight clutter, awkward stairs,
 or elevated balcony switches, use the dedicated **1ST [F]** button on the HUD bar (or press **F**) to
 hop straight into First Person and right back. Keep a save from before you install it.
+
+## What's new in 0.2.0
+
+- **Fights on a grid of hexes, the new default.** Click a hex to walk there or an enemy to attack; blue hexes
+  leave you the points to attack, amber ones do not, and shields show what gives cover. The mod decides, walks
+  and rolls for everyone in the fight, as Fallout 1 did. The turn-based fights of 0.1 are still there:
+  `Mode=Turns` under `[Combat]` in `isometric.ini`.
+- **A new optional Fallout 1 interface**, a separate download that takes the place of the metal bar add-on:
+  **every menu laid out as Fallout 1's own screens.** The brown bar with its number counters; the inventory with
+  the turning figure, the ARMOR, ITEM and AMMO slots and the green readout; the character screen with all of its
+  parts at once and the card at the lower right; the Pip-Boy with its glass, tubes and note; talking and trading
+  through the picture tube; loot, the called shot, message boxes, level up, the main and pause menus.
+- **Xbox controller support** (see Controller below). Tried with an emulated pad only so far: tell me how a real
+  one does.
+- **Real-time fights (experimental)**, `Mode=Action`: the fights as a twin-stick shooter seen from above.
+- Fixed: the ring under your feet could vanish near water.
+- Fixed: loading a save in the middle of a fight kept the old fight going.
+- The bar's MAP button always opens the world map now.
+
+About the new Fallout 1 interface:
+
+- It replaces none of the game's files: its menus, pictures and lettering are in folders of their own, and the mod
+  shows them in place of the game's. `Fallout1Menus=0` under `[Interface]` in `isometric.ini` (or the switch in the
+  Mod Configuration Menu) goes back to the plain one, from the next start of the game. If the
+  earlier metal add-on is still installed, the new one is shown.
+- Drawn for this mod: nothing is taken from Fallout 1. Computers, the S.P.E.C.I.A.L. book and the machine that shows
+  your face are things in the game's world: they stay as they are, with the new lettering. In a language that needs
+  letters the new lettering does not have (Russian, Polish, Czech and others), the game's own letters stay. Other interface mods' menus do not show while it is on.
 
 ## What's new in 0.1.6.7
 
@@ -177,10 +205,13 @@ hop straight into First Person and right back. Keep a save from before you insta
   arrow on the edge points the way (or to the door that leads there). Under the map, the current
   quest, its objective and how far it is. **N** shows or hides both; `[Minimap]` in `isometric.ini`
   sets how much ground the map covers and turns the quest tracker off (`QuestLog=0`).
-- **Turn-based fights, Fallout 1's rules.** Action points from Agility, walking 1 point a metre,
+- **Turn-based fights on a grid of hexes, Fallout 1's rules.** Click a hex to walk there: blue ones leave
+  you the points to attack, amber ones do not, and shields on the hex pointed at show what gives cover
+  (low: half, high: full). Action points from Agility, walking 1 point a hex (a metre),
   attacks 2 to 6 points by weapon, a hit roll from skill and distance, armour class from unspent
   points, aimed shots at body parts, bursts for automatic weapons, no shooting through walls. Followers and friendly
-  townsfolk take their own turns on your side. V.A.T.S. is switched off.
+  townsfolk take their own turns on your side. V.A.T.S. is switched off. `Mode` in `isometric.ini` (or
+  "Fights" on the Mod Configuration Menu page) plays them without the grid, or in real time (experimental).
 - **Fallout 1's bottom bar in Fallout 3's HUD style.** The game's HUD gives way to one bar, drawn in the
   HUD's own green and font: a message log (the game's messages and quest notes too) and the live line
   (what is under the pointer, whose turn it is), action point lights in a fight, the weapon in hand with
@@ -213,7 +244,7 @@ on by itself for the escape from Vault 101.
 It puts one menu file in `Data\menus`: the HUD (`Data\menus\main\hud_main_menu.xml`). Another
 interface mod that replaces the HUD will not work together with it.
 
-For the optional add-ons (the Fallout 1-style interface, the trimetric camera), install each archive after
+For the optional add-ons (the Fallout 1 interface, the isometric camera), install each archive after
 this one the same way (copy its `Data` folder over the game's, or add it in your mod manager). They are
 independent: take either, both or neither.
 
@@ -248,8 +279,10 @@ is not running") a few seconds after a save loads. Check, in this order:
 | F8 | the mode off and on |
 | Right click twice on someone | attack them |
 | Right click twice on a thing | fire at it (a quest's machine, a generator) |
-| In a fight: left click an enemy | attack (the pointer turns into a red reticle) |
+| In a fight: left click a hex | walk there; the number on it is what it costs |
+| In a fight: left click an enemy | attack (the pointer turns into a red reticle, the chance to hit stands over the head); with fists or a blade you walk up first |
 | In a fight: right click an enemy | aimed shot: pick a body part |
+| In a fight: W A S D | move the view |
 | In a fight: Space, or END TURN | end your turn |
 | INV / CHA / MAP on the bar, or Tab | the Pip-Boy's pages |
 | STATS / ITEMS / DATA under an open page | another Pip-Boy page |
@@ -258,7 +291,35 @@ is not running") a few seconds after a save loads. Check, in this order:
 | N | show or hide the minimap |
 | Esc | the game menu |
 
-The thin ring round you on your turn is how far the action points you have left will carry you.
+Without the grid (`Mode=Turns`), the thin ring round you on your turn is how far your action points will carry you.
+
+## Real-time fights (experimental)
+
+`Mode=Action` under `[Combat]` in `isometric.ini` (or Fights in the Mod Configuration Menu) plays fights in
+real time, as a twin-stick shooter seen from above. W A S D move, the pointer aims, and holding the right
+mouse button fires; the left one does too with the weapon out and nothing usable under the pointer. A line
+from the gun shows where the shot goes, and it goes for the enemy nearest the pointer along that line. There
+are no action points, no hit roll and no turns.
+
+## Controller
+
+An Xbox controller works in every mode (tried with an emulated pad only so far; `Gamepad=0` under `[Controls]` leaves it to the game):
+
+| | |
+|---|---|
+| Left stick | walk (in a menu: move the pointer) |
+| Right stick | move the pointer (real-time fights: aim) |
+| A | left click (real-time fights: use the nearest thing) |
+| Right trigger | right click (real-time fights: fire) |
+| B | the Pip-Boy, and back out of a menu |
+| X | reload; held, weapon away or out |
+| Y | end your turn |
+| Shoulder buttons | turn the view a quarter (in the Pip-Boy: the page before or after) |
+| Pad up / down | zoom (in a menu: scroll the list) |
+| Left trigger (held) | highlight what can be used |
+| Left stick pressed | sneak |
+| Right stick pressed | first person and back |
+| Start | the game menu |
 
 ## Settings
 
@@ -324,7 +385,8 @@ Reported by players, not tested here:
 
 Delete `isometric.dll` and `isometric.ini` from `Data\FOSE\Plugins`, `Isometric.esp` from `Data`,
 `Data\FO3MCM\Mods\FalloutClassic.json`, the
-folder `Data\textures\interface\isometric` (the Fallout 1-style add-on is inside it, in `classic`), the
+folder `Data\textures\interface\isometric` (the pictures of the Fallout 1 interface are inside it), the folder
+`Data\menus\isometric` and the files `Data\textures\fonts\fo1_*` if you have that add-on, the
 trimetric camera add-on's `isometric_trimetric.ini` from `Data\FOSE\Plugins` if you have it, and `Data\menus\main\hud_main_menu.xml` (the game's own is
 still in its archive and comes back by itself). If you installed 0.1 by hand, also delete
 `inventory_menu.xml`, `map_menu.xml` and `stats_menu.xml` from that folder.
@@ -338,6 +400,8 @@ game once first: that puts the game's own music back.
   Elminster EU): the script extender this plugin is written for.
 - Fallout3-FLOW (MIT) and ButcherPeteFOSE: engine addresses and layouts.
 - f3_decomp by momusdigital (CC0): the decompiled engine, read for class layouts.
+- The optional Fallout 1 interface: metal surfaces from ambientCG (CC0); lettering from the fonts Londrina Solid, PT Sans,
+  Fjalla One, Reenie Beanie and Leckerli One (SIL Open Font License).
 - Written with an AI coding assistant (Claude).
 
 Fallout is a trademark of its owner. This mod is not affiliated with or endorsed by them, contains

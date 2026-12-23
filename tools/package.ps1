@@ -5,7 +5,7 @@
 # people's packs (isometric_skins), no test autoexec.
 # -NV packs the New Vegas build, Fallout New Vegas Classic (tools\deploy.ps1 -NV first; it is also the Tale of Two
 # Wastelands build): dist\FalloutNewVegasClassic-<version>.zip and its add-ons, with the ini files renamed for it.
-param([string]$Version = "0.1.6.7", [switch]$NV)
+param([string]$Version = "0.2.0", [switch]$NV)
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
 $stage = Join-Path $root "dist\stage"
@@ -46,28 +46,39 @@ Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip
 Clear-Stage
 "{0}: {1} files, {2:N0} KB" -f $zip, $files.Count, ((Get-Item $zip).Length / 1KB)
 
-# The optional Fallout 1-style interface, its own archive: only its pictures (tools\build_menus.py draws
-# them), in a folder of their own, so it overwrites nothing and deleting the folder takes it out.
+# The optional Fallout 1 interface, its own archive (since it replaced the metal add-on of the same name, which was
+# pictures for the bar alone): menus, pictures and fonts of its own (tools\fo1_menus.py,
+# fo1_font.py, fo1_art.py: built here), in folders of their own beside the game's.
+# shortcut: the pictures take four minutes, so they are drawn only when there are none; after a change run fo1_art.py.
+$steps = @("fo1_font.py", "fo1_menus.py")
+if (-not (Test-Path (Join-Path $root "menus_build_fo1\textures\interface\isometric\fo1\bar.dds"))) { $steps = @("fo1_art.py") + $steps }
+foreach ($step in $steps) {
+    python (Join-Path $PSScriptRoot $step) $(if ($NV -and $step -eq "fo1_menus.py") { "nv" }) | Out-Null
+    if ($LASTEXITCODE) { throw "$step failed" }
+}
 New-Item -ItemType Directory -Force (Join-Path $stage "Data") | Out-Null
-Copy-Item (Join-Path $root "menus_build_classic\*") (Join-Path $stage "Data") -Recurse
-Set-Content (Join-Path $stage "README - Fallout 1-style interface.txt") @"
-$mod - Fallout 1-style interface (optional add-on), for version $Version or later
+Copy-Item (Join-Path $root "menus_build_fo1\textures") (Join-Path $stage "Data") -Recurse
+Copy-Item (Join-Path $root "$(if ($NV) { 'menus_build_fo1_nv' } else { 'menus_build_fo1' })\menus") (Join-Path $stage "Data") -Recurse
+Set-Content (Join-Path $stage "README - Fallout 1 interface.txt") @"
+$mod - Fallout 1 interface (optional add-on), for version $Version or later
 
-Metal panels in the manner of Fallout 1's interface for the top-down view: the bottom bar (message log,
-weapon, health, action point lights) in a riveted metal panel with raised buttons and red lamps, the
-aimed-shot panel in a metal screen, and a bezel with instrument panels round the talking heads. The
-layout and everything the bar does are the same as without it. All of it is drawn for this mod; nothing
-is taken from Fallout 1.
+Every menu of the game laid out as Fallout 1's screens: the bottom bar, the inventory with the turning
+figure, the character screen, the Pip-Boy, talking and trading through the picture tube, going through
+containers, the called shot, the main and pause menus, message boxes and the rest, with Fallout 1's green
+lettering. All of it is drawn for this mod; nothing is taken from Fallout 1.
 
 Install: copy the Data folder over the game's Data folder (or install the archive with your mod manager),
-after the main mod. It only adds pictures, in Data\textures\interface\isometric\classic, and replaces
-no file.
+after the main mod. It replaces no file: the mod shows these menus in place of the game's own.
+It takes the place of the earlier Fallout 1-style add-on (the metal bar): that one can stay or go, this
+one is shown.
+Switch it off without taking it out: Fallout1Menus=0 under [Interface] in isometric.ini.
+$(if ($NV) { "The FNV 4GB Patcher is recommended, as for the main mod." })
 
-Remove: delete the folder Data\textures\interface\isometric\classic (or untick it in your mod
-manager). The plain bar comes back at the next start.
+Remove: delete Data\menus\isometric\fo1, Data\textures\interface\isometric\fo1 and
+Data\textures\fonts\fo1_* (or untick it in your mod manager).
 "@
 $files = Get-ChildItem $stage -Recurse -File | ForEach-Object { $_.FullName.Substring($stage.Length + 1) }
-$stray = $files | Where-Object { $_ -notmatch '^(README - Fallout 1-style interface\.txt|Data\\textures\\interface\\isometric\\classic\\[a-z_]+\.dds)$' }
+$stray = $files | Where-Object { $_ -notmatch '^(README - Fallout 1 interface\.txt|Data\\menus\\isometric\\fo1\\.+\.xml|Data\\textures\\interface\\isometric\\fo1\\[a-z0-9_]+\.dds|Data\\textures\\fonts\\fo1_\d\.(fnt|tex))$' }
 if ($stray) { throw "not packing, files that are not the add-on's own: $($stray -join ', ')" }
 $zip = Join-Path $root "dist\$name-Fallout1Interface-$Version.zip"
 Remove-Item $zip -ErrorAction SilentlyContinue

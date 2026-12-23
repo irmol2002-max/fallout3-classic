@@ -3,7 +3,7 @@
 This is the source of `isometric.dll`, the FOSE plugin in Fallout 3 Classic (Nexus Mods, Fallout 3,
 mod 27873), and of `isometric_nv.dll`, the xNVSE plugin in Fallout New Vegas Classic (the same mod for New Vegas
 and Tale of Two Wastelands). Each tag is the exact source of a release: `v0.1.6` and `v0.1.6.1` of Fallout 3
-Classic (`v0.1.6.2` on the branch `fallout3-0.1.6.x`), `v0.1.6.2-nv` of Fallout New Vegas Classic. For 0.1.6.5: `v0.1.6.5` is New Vegas, `v0.1.6.5-fo3` (branch `fallout3-0.1.6.x`) is Fallout 3. For 0.1.6.6 and 0.1.6.7 the same: `v0.1.6.6` and `v0.1.6.6-fo3`, `v0.1.6.7` and `v0.1.6.7-fo3`.
+Classic (`v0.1.6.2` on the branch `fallout3-0.1.6.x`), `v0.1.6.2-nv` of Fallout New Vegas Classic. For 0.1.6.5: `v0.1.6.5` is New Vegas, `v0.1.6.5-fo3` (branch `fallout3-0.1.6.x`) is Fallout 3. For 0.1.6.6 and 0.1.6.7 the same: `v0.1.6.6` and `v0.1.6.6-fo3`, `v0.1.6.7` and `v0.1.6.7-fo3`. From 0.2.0 on both games are built from the same tag.
 
 ## The plugin (isometric.dll)
 
@@ -21,7 +21,8 @@ with Visual Studio 2026, MSVC 14.51) and CMake 3.20 or later.
    ```
 
 3. The plugin is `plugin/build/Release/isometric.dll` (32-bit, like the game). The build also runs
-   two small self-tests of the turn and path logic (`turns_test`, `nav_test`) and stops if they fail.
+   three small self-tests of the turn, path and hex grid logic (`turns_test`, `nav_test`, `tactics_test`)
+   and stops if they fail.
 
 Built this way from `v0.1.6`, the DLL is the released one's size (577,536 bytes) and differs from it
 only in 57 bytes of build timestamps and debug information.
@@ -51,6 +52,9 @@ New Vegas's addresses, with its settings in `Data\NVSE\Plugins\isometric.ini`.
 - The HUD files: extract the game's menus once with
   `python tools/bsa_extract.py "<Fallout 3 folder>/Data/Fallout - Misc.bsa" extern/menus_vanilla "menus\\"`,
   then `python tools/build_menus.py` writes `menus_build/` (the edited HUD file and the mod's pictures).
+- The optional Fallout 1 interface: `python tools/fo1_art.py` draws its pictures (Python 3 with Pillow, NumPy and
+  SciPy; it fetches surface scans and fonts, listed at its top), `tools/fo1_font.py` its lettering, and
+  `tools/fo1_menus.py` (with `nv` for New Vegas) lays out its menus from the game's own, extracted as above.
 - `tools/deploy.ps1` builds all of it and installs it into a Fallout 3 folder; `tools/package.ps1`
   makes the release zips from what it built.
 

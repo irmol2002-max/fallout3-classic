@@ -12,8 +12,8 @@
 #endif
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 0,1,6,7
- PRODUCTVERSION 0,1,6,7
+ FILEVERSION 0,2,0,0
+ PRODUCTVERSION 0,2,0,0
  FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
  FILEFLAGS 0
  FILEOS VOS_NT_WINDOWS32
@@ -26,12 +26,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Arzachiel"
             VALUE "FileDescription", MOD_DESC
-            VALUE "FileVersion", "0.1.6.7"
+            VALUE "FileVersion", "0.2.0"
             VALUE "InternalName", "isometric"
             VALUE "LegalCopyright", "Copyright (c) 2026 Arzachiel. MIT License."
             VALUE "OriginalFilename", MOD_FILE
             VALUE "ProductName", MOD_NAME
-            VALUE "ProductVersion", "0.1.6.7"
+            VALUE "ProductVersion", "0.2.0"
             VALUE "Comments", "Source: https://github.com/irmol2002-max/fallout3-classic"
         END
     END

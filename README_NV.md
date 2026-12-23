@@ -1,6 +1,6 @@
 # Fallout New Vegas Classic
 
-Version 0.1.6.7, experimental, for New Vegas and for Tale of Two Wastelands.
+Version 0.2.0, experimental, for New Vegas and for Tale of Two Wastelands.
 Plays Fallout: New Vegas the way Fallout 1 and 2 played: a fixed top-down view at their own angle,
 turn-based fights with action points, and the game's own interface. It is the same mod as Fallout 3
 Classic, built for New Vegas.
@@ -9,10 +9,29 @@ Classic, built for New Vegas.
 and out, walking by mouse (across cell borders, into and out of houses), the bottom bar, the minimap
 and quest tracker, the flat Pip-Boy with its page buttons, travel from the world map, a turn-based
 fight with aimed shots, a creature fleeing and the fight ending, dialogue and a talking head (Doc
-Mitchell). **Not tried yet:** a new game played from the start, the Strip and the other big places,
-companions and their wheel, hardcore mode, the casino games and the add-ons (Dead Money, Honest Hearts,
-Old World Blues, Lonesome Road). **Tale of Two Wastelands:** tried in Megaton and Springvale (camera,
+Mitchell); fights on the hex grid in Goodsprings (geckos with Sunny Smiles, the Powder Ganger gunfight)
+and in Primm, on the street and inside the Bison Steve hotel; the menus of a new game (name, looks, points,
+tag skills, traits), crafting, Caravan, blackjack, roulette, a slot machine and the companion wheel.
+**Not tried yet:** a playthrough from the start, fights with companions, the Strip and the other big places,
+hardcore mode and the add-ons (Dead Money, Honest Hearts, Old World Blues, Lonesome Road). **Tale of Two Wastelands:** tried in Megaton and Springvale (camera,
 roof cut, bar, minimap); a new game from Vault 101 not tried yet. Keep a save from before you install it.
+
+## What's new in 0.2.0
+
+- **Fights on a grid of hexes, the new default.** Click a hex to walk there or an enemy to attack; blue hexes
+  leave you the points to attack, amber ones do not, and shields show what gives cover. The mod decides, walks
+  and rolls for everyone in the fight, as Fallout 1 did. The turn-based fights of 0.1 are still there:
+  `Mode=Turns` under `[Combat]` in `isometric.ini`.
+- **A new optional Fallout 1 interface**, a separate download that takes the place of the metal bar add-on:
+  **every menu laid out as Fallout 1's own screens.** The brown bar with its number counters; the inventory with
+  the turning figure, the ARMOR, ITEM and AMMO slots and the green readout; the character screen with all of its
+  parts at once and the card at the lower right; the Pip-Boy with its glass, tubes and note; talking and trading
+  through the picture tube; loot, the called shot, message boxes, level up, the main and pause menus.
+- **Xbox controller support** (see Controller below). Tried with an emulated pad only so far: tell me how a real
+  one does.
+- **Real-time fights (experimental)**, `Mode=Action`: the fights as a twin-stick shooter seen from above.
+- Fixed: the ring under your feet could vanish near water.
+- Fixed: loading a save in the middle of a fight kept the old fight going.
 
 ## What's new in 0.1.6.7
 
@@ -51,7 +70,7 @@ roof cut, bar, minimap); a new game from Vault 101 not tried yet. Keep a save fr
   `nvse_loader.exe` (or with the 4GB patcher, which starts xNVSE by itself).
 - **Recommended for stability:** the **4GB patcher** (Nexus Mods, New Vegas, mod 62552) and a heap
   replacer or **NVTF (New Vegas Tick Fix)**. Unpatched New Vegas can crash in its own memory allocator
-  when loading busy interiors, with or without this mod.
+  when loading busy interiors and in big fights at 4K, with or without this mod.
 - For Tale of Two Wastelands, only what TTW itself needs: its own NVSE plugins (TTW NVSE plugin,
   JIP LN, JohnnyGuitar, lStewieAl's Tweaks, ShowOff), the 4GB patch and `bBackgroundLoadLipFiles=1` in
   `FalloutCustom.ini`. TTW names any that are missing in a message box when a save loads.
@@ -66,8 +85,8 @@ It puts two menu files in `Data\menus`: the HUD (`menus\main\hud_main_menu.xml`)
 page buttons (`menus\isometric\pip_tabs.xml`). An interface mod that replaces the HUD file (Vanilla UI
 Plus, DarNified UI, or one installed through UIO) will not work together with it; not tried yet.
 
-The optional Fallout 1-style interface and the optional isometric camera are archives of their own:
-install them after this one.
+The optional Fallout 1 interface (every menu laid out as Fallout 1's screens) and the optional isometric
+camera are archives of their own: install them after this one.
 
 ### Nothing happens in game (the normal camera, F8 does nothing)
 
@@ -96,10 +115,41 @@ not running") a few seconds after a save loads. Check, in this order:
 ## Controls
 
 The same as in Fallout 3 Classic: left click to walk, use, talk and (in a fight) attack; right click
-twice on someone to attack; right click in a fight for an aimed shot; Space or END TURN ends your turn;
-the mouse wheel zooms slightly; Left and Right arrow turn the view a quarter; Alt highlights what you
+twice on someone to attack; right click in a fight for an aimed shot; Space or END TURN ends your turn.
+Fights are turn-based on a grid of hexes: click a hex to walk there (blue: you can still attack, amber: only
+the walk; shields show cover), W A S D move the view. `Mode` in the ini plays them without the grid
+(`Turns`) or in real time (`Action`, experimental).
+The mouse wheel zooms slightly; Left and Right arrow turn the view a quarter; Alt highlights what you
 can use; F switches to first person and back; N shows or hides the minimap; F8 turns the mode off and
 on; Tab or INV / CHA / MAP open the Pip-Boy.
+
+## Real-time fights (experimental)
+
+`Mode=Action` under `[Combat]` in `isometric.ini` plays fights in
+real time, as a twin-stick shooter seen from above. W A S D move, the pointer aims, and holding the right
+mouse button fires; the left one does too with the weapon out and nothing usable under the pointer. A line
+from the gun shows where the shot goes, and it goes for the enemy nearest the pointer along that line. There
+are no action points, no hit roll and no turns.
+
+## Controller
+
+An Xbox controller works in every mode (tried with an emulated pad only so far; `Gamepad=0` under `[Controls]` leaves it to the game):
+
+| | |
+|---|---|
+| Left stick | walk (in a menu: move the pointer) |
+| Right stick | move the pointer (real-time fights: aim) |
+| A | left click (real-time fights: use the nearest thing) |
+| Right trigger | right click (real-time fights: fire) |
+| B | the Pip-Boy, and back out of a menu |
+| X | reload; held, weapon away or out |
+| Y | end your turn |
+| Shoulder buttons | turn the view a quarter (in the Pip-Boy: the page before or after) |
+| Pad up / down | zoom (in a menu: scroll the list) |
+| Left trigger (held) | highlight what can be used |
+| Left stick pressed | sneak |
+| Right stick pressed | first person and back |
+| Start | the game menu |
 
 ## Settings
 
@@ -119,6 +169,8 @@ out of `plugins.txt`.
 - The xNVSE team: the script extender this plugin is written for.
 - The FOSE team, Fallout3-FLOW (MIT), ButcherPeteFOSE and f3_decomp by momusdigital (CC0): the Fallout 3
   build this one comes from.
+- The optional Fallout 1 interface: metal surfaces from ambientCG (CC0); lettering from the fonts Londrina Solid, PT Sans,
+  Fjalla One, Reenie Beanie and Leckerli One (SIL Open Font License).
 - Written with an AI coding assistant (Claude).
 
 Fallout is a trademark of its owner. This mod is not affiliated with or endorsed by them, contains

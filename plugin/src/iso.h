@@ -29,10 +29,27 @@ extern bool g_flatPipboy;					// main.cpp: a Pip-Boy page is open and drawn flat
 extern HWND g_hwnd;
 extern std::string g_gameDir;				// main.cpp: the game folder, ending in a backslash
 extern bool g_combatEnabled;				// false: fights are left to the game (debug)
+extern bool g_actionMode;					// ini [Combat] Mode=Action: fights in real time, the keys move and the pointer aims
+extern bool g_actionFire;					// action mode: the fire button is held (CombatTick presses Attack)
 extern TESObjectREFR* g_playerTarget;		// the player's shots are steered to this actor; null = game's aim
+bool CombatPlayerHasGun();	// combat.cpp: the player's weapon shoots or is thrown (not fists, a blade or a bat)
 
 void IsoToggleFirstPerson(bool fromButton = false);	// switch between isometric mode and first-person navigation
 bool IsoFirstPersonHint();					// true while in first-person navigation mode (not intro/F8-off)
+
+// fo1.cpp: the full Fallout 1 interface, a separate download
+bool Fo1();						// it is installed and switched on
+void Fo1Install();				// at plugin load: the hooks that hand the game its files
+std::string Counter(int value, int figures);	// figures for its counters, as number wheels
+void Fo1Tick();					// timer tick: the item pictures and the readouts of its menus
+const char* IconPath(TESForm* form);	// the picture the game's own menus show for an item; null = none
+
+// hud.cpp, main.cpp: tiles of the game's menus
+class Tile;
+float Trait(Tile* tile, UInt32 id);
+void SetNumber(Tile* tile, UInt32 id, float value);
+void SetText(Tile* parent, const char* name, const std::string& text);	// a child's words, set only when they change
+Tile* FindTile(Tile* tile, const char* name, int depth);	// under tile, ten levels less depth down; null = none
 
 void HudText(int slot, const char* text);	// status line: slot 0 combat, slot 1 exploring
 
@@ -65,6 +82,27 @@ bool CombatClick(float hit[3], bool pressed);	// may move hit: a walk up to an e
 // Metres the player may still walk this turn; negative when not in a fight.
 float CombatWalkBudget();
 
+// The tactics mode (tactics_play.h, part of combat.cpp): fights on a hex grid by rules of its own.
+extern bool g_tactics;	// it is on: ini [Combat] Mode=Tactics
+bool CombatTactics(bool on);	// between fights; false = this game has no tactics mode yet
+bool TacClick(const float hit[3]);	// the button pressed in the player's turn: true when it was an attack, or nothing may be ordered now
+void TacWalkOrder(const float hit[3], TESObjectREFR* use);	// to the hex there, or up to a thing to use it
+void TacExplore(float hit[3], bool order);	// outside a fight: shows the hex under the pointer; order: hit is moved to its middle
+void TacPan(float across, float upward);	// the walking keys move the view in a fight
+void TacFocus(float at[2]);	// every frame: where the view's middle goes, given the player's place
+TESObjectREFR* TacShooter();	// whose attack is being played, and at whom: that one's shots are steered; null = nobody's
+TESObjectREFR* TacShotAt();
+bool TacLob(void* projectile, const float* from, float* aim);	// in such an attack: where to aim one that falls on its way; false when it flies straight
+struct FloorVertex { float p[3]; DWORD colour; };
+const std::vector<FloorVertex>& TacTiles();	// triangles lying in the world, for the picture
+struct TacBar { POINT at; float part; bool foe, acting; };
+int TacBars(TacBar* out, int most);	// health bars: window pixels, 0 to 1
+void TacDebug(const char* what);	// "!tac auto|manual|end|go <dq> <dr>|point <dq> <dr>|strike <ref>|aim <ref> <row>|state"
+struct NavPoint;
+void WalkPath(const std::vector<NavPoint>& way);	// main.cpp: the player walks these points in turn
+bool Walking();			// main.cpp: the player is on such a walk
+float IsoYaw();			// main.cpp: the view's heading, degrees
+
 // ray.cpp
 struct RayHit { float pos[3]; TESObjectREFR* ref; UInt32 layer; };	// ref is null for the ground; layer = the Havok layer hit
 bool RayCast(TESObjectCELL* cell, const float from[3], const float to[3], RayHit* hit);	// collision world; main thread only
@@ -88,6 +126,9 @@ extern bool g_floatText;	// hud.cpp: what people say in passing is written over 
 void IsoRingWanted(bool player, float reach);	// main.cpp: the rings to draw on the floor (reach 0 = no move ring)
 void HudBeforeDraw();	// every frame, before the menus are drawn: hides the game's crosshair and its prompt
 void HudDumpTree();	// debug: logs the HUD's tiles
+void MenuDumpTile(UInt32 type, const char* name);	// debug "!tiles"
+bool HudCovers(float x, float y);	// the bar lies over this point of the window (pixels)
+bool HudPageStep(int way);	// the Pip-Boy page before (-1) or after (1) the open one; false: none is open
 bool HudMouse(float x, float y, float clientHeight, bool pressed);	// true: the bar or the aimed-shot panel took the click
 
 // combat.cpp, for the HUD
@@ -97,6 +138,7 @@ int CombatPlayerAC();	// Fallout 1's armour class: Agility + action points left 
 float CombatEnemyShot(TESObjectREFR* shooter, float* lift);	// an enemy fires: radians to turn the shot aside (0 = on target), and to raise it
 float CombatShotDeflection(float* lift);	// radians to turn the player's next shot aside (a rolled miss) and to raise it; 0 = on target
 bool CombatShotOnTarget();	// the player's round about to leave was rolled a hit (read before CombatShotDeflection takes it)
+TESForm* CombatWeapon(TESObjectREFR* actor);	// the weapon it has in hand, or null
 std::string CombatWeaponName(TESObjectREFR* actor);	// what it has in hand, "Unarmed" for nothing
 void CombatLoadRules(const char* iniPath);	// isometric.ini [Combat]
 bool CombatEnemy(TESObjectREFR* ref);	// in a running fight: one of those fighting the player or a friend of the player's
@@ -114,6 +156,8 @@ UInt8* SceneNode(TESObjectREFR* ref);	// ray.cpp: a reference's root scene node
 UInt8* FindBone(UInt8* obj, const char* name, int depth = 0);	// ray.cpp: a named node under obj; null if none
 void TalkTick();	// talk.cpp, timer tick: finds the major character the player is talking to
 bool TalkActive();	// a talking head is shown
+void FigureTurn();	// main.cpp: the next picture of that figure, a little further round
+bool FigureShown();	// the full Fallout 1 interface's item page shows the player, turning (talk.cpp)
 bool Classic();		// hud.cpp: the Fallout 1-style interface add-on is installed
 bool TalkCamera(float pos[3], float dir[3], float right[3], float up[3]);	// the face close-up; false = none
 bool TalkFrustum(float heightOverWidth, float* left, float* right, float* top, float* bottom, float* nearPlane, float* farPlane);

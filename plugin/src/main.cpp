@@ -25,6 +25,7 @@
 #include "iso.h"
 #include "nav.h"
 #include "zoom.h"
+#include "action.h"
 
 static const UInt32 kPluginVersion = 1;
 static const UINT_PTR kTimerId = 0x150;
@@ -144,6 +145,7 @@ static void LogTransform(const char* what, const UInt8* object, UInt32 offset)
 // here, so the override lands after the engine's values and before they are propagated.
 bool g_iso = false;
 static float g_isoYaw = 45, g_isoPitch = 30, g_isoDistance = 1500;	// degrees, degrees, game units
+float IsoYaw() { return g_isoYaw; }
 static const float kTargetHeight = 90;	// aim at the player's chest, not the feet
 
 static float g_isoBaseWidth = 0;	// base game units across the screen for the current cell
@@ -169,7 +171,7 @@ static HCURSOR OwnCursor()
 		target = (HCURSOR)LoadImageA(nullptr, (folder + "target.cur").c_str(), IMAGE_CURSOR, size, size, LR_LOADFROMFILE);
 		Log("cursor: own pointers %s, %d pixels", arrow && target ? "loaded" : "NOT found", size);
 	}
-	HCURSOR own = g_iso && CombatPointedAt() && target ? target : arrow;
+	HCURSOR own = g_iso && (CombatPointedAt() || (g_actionMode && g_playerTarget)) && target ? target : arrow;
 	return own ? own : LoadCursor(nullptr, IDC_ARROW);
 }
 
@@ -178,6 +180,18 @@ static HCURSOR OwnCursor()
 // camera position + right * x + up * y. The ground pick is where that ray meets a horizontal
 // plane at the player's feet, or better, where it meets the collision world (PickSurface).
 static bool g_wantForward = false;	// read by Tick, which holds or releases the Forward key
+bool g_actionMode = false, g_actionFire = false;
+static bool g_wantAction = false;	// what the ini asks for; taken up outside a fight (Tick)
+static bool g_wantTactics = false;	// Mode=Tactics, likewise
+static bool g_actionStance = false;	// action mode: facing the pointer, the keys go forward, back and sideways from there
+static int g_wantStrafe = 0;		// bits for Backward, Strafe Left, Strafe Right: held by Tick as Forward is
+static float g_actionAim[3];		// action mode: where a shot with nobody locked goes, and when that was set
+static DWORD g_actionAimAt = 0;
+static int g_actionShots = 0;		// rounds since the fire button went down (the log)
+static float g_pad[4];				// the gamepad's sticks (PadTick): left x, y, right x, y, -1..1 past the dead zone
+static bool g_padUse = false;		// action mode: the pad's A was pressed, use the nearest thing
+static bool g_padOn = true;			// ini [Controls] Gamepad
+static bool g_padTrigger = false;	// the pad's right trigger is down: the right button now is not a click at the pointer
 static const float kArriveDistance = 45;
 static const float kUseDistance = 190;	// close enough to activate something (the game's own reach is about 150 from the eyes)
 
@@ -331,16 +345,32 @@ struct WalkGoal
 	int replans;				// times a new route was planned after getting stuck
 	bool atShape;				// the goal is the place clicked on the thing's shape, not its anchor (see UseGoal)
 	std::vector<NavPoint> avoid;	// way points the walker stuck at on this order: the next plan goes another way
+	bool exact;					// a way given point by point (WalkPath): walked as it is, to the last point's middle
 };
 static WalkGoal g_goal;
 static DWORD g_messageShownAt = 0;	// when a message box last came up (a door that answers with one is not tried again)
 
 static void ClearGoal() { g_goal.active = false; g_goal.use = nullptr; g_goal.path.clear(); }
 void WalkStop() { ClearGoal(); }	// combat.cpp: the player has walked up to the enemy it means to strike
+bool Walking() { return g_goal.active; }
+void WalkPath(const std::vector<NavPoint>& way)
+{
+	ClearGoal();
+	g_goal.avoid.clear();
+	g_goal.path = way;
+	g_goal.x = way.back().x; g_goal.y = way.back().y; g_goal.z = way.back().z;
+	g_goal.next = 0;
+	g_goal.replans = 3;	// no other way is looked for
+	g_goal.lastProgress = GetTickCount();
+	g_goal.bestDistance = 1e30f;
+	g_goal.atShape = false;
+	g_goal.active = g_goal.onMesh = g_goal.exact = true;
+}
 
 static void SetGoal(PlayerCharacter* player, float x, float y, float z, TESObjectREFR* use, bool replan = false)
 {
 	if (!replan) { g_goal.avoid.clear(); g_goal.atShape = false; }
+	g_goal.exact = false;
 	g_goal.active = true;
 	g_goal.x = x; g_goal.y = y; g_goal.z = z;
 	g_goal.use = use;
@@ -601,7 +631,7 @@ static void FollowGoal(PlayerCharacter* player)
 		bool last = g_goal.next + 1 == g_goal.path.size();
 		float dx = p.x - player->posX, dy = p.y - player->posY;
 		float distance = sqrtf(dx * dx + dy * dy);
-		if (distance < (last ? kArriveDistance : 30))
+		if (distance < (last ? g_goal.exact || (g_tactics && !g_goal.use) ? 12 : kArriveDistance : g_goal.exact ? 18 : 30))
 		{
 			++g_goal.next;
 			g_goal.bestDistance = 1e30f;
@@ -616,7 +646,7 @@ static void FollowGoal(PlayerCharacter* player)
 		// the routes planned round them ended inside), 2026-12-03. Outside a fight, a way point this near is
 		// hopped onto, as Fallout's hexes never knew such pockets.
 		if (stalled > 3000 && distance < 120 && fabsf(p.z - player->posZ) < 80
-			&& CombatWalkBudget() < 0)
+			&& (CombatWalkBudget() < 0 || g_tactics))
 		{
 			Log("walk: stuck %.0f from the next way point; a hop onto it at (%.0f %.0f %.0f)", distance, p.x, p.y, p.z);
 			char line[64];
@@ -665,10 +695,134 @@ static void FollowGoal(PlayerCharacter* player)
 extern float g_isoCutHeight;
 static bool g_fadeIndoors = true;	// ini [Camera] FadeIndoors
 
+// Where the pointer's ray starts; false when the pointer is not over the game's window.
+static bool CursorRay(const float* camPos, const float* right, const float* up, float origin[3], POINT* cursor, RECT* client)
+{
+	if (GetForegroundWindow() != g_hwnd || !GetCursorPos(cursor) || !ScreenToClient(g_hwnd, cursor) || !GetClientRect(g_hwnd, client)
+		|| cursor->x < 0 || cursor->y < 0 || cursor->x >= client->right || cursor->y >= client->bottom) return false;
+	float halfWidth = g_isoOrthoWidth / 2;
+	float halfHeight = halfWidth * client->bottom / client->right;
+	float sx = (cursor->x * 2.0f / client->right - 1) * halfWidth;
+	float sy = (1 - cursor->y * 2.0f / client->bottom) * halfHeight;
+	for (int i = 0; i < 3; ++i) origin[i] = camPos[i] + right[i] * sx + up[i] * sy;
+	return true;
+}
+
+// ---- action mode (ini [Combat] Mode=Action): fights in real time, as a twin-stick shooter ---------------
+// The keys move, the pointer aims, a held button fires: the right one always, the left one with the weapon
+// out and the pointer not on something to use or talk to. While firing, and half a second after, the player
+// faces the pointer and the keys go forward, back and sideways from there (true = that stance; the walk code
+// is skipped). A shot goes at the enemy the pointer is on, else at the enemy nearest the pointer along the line
+// of fire (g_playerTarget, as in a turn fight: the game's own aim follows the camera, into the floor), else
+// along that line at chest height.
+// shortcut: keyboard and mouse only, and the bar still shows the turn rules' numbers; a pad and its own
+// read-outs come when the mode is kept.
+static bool ActionStance(PlayerCharacter* player, const float* camPos, const float* dir, const float* right, const float* up, float across, float upward)
+{
+	static int button = 0;			// the mouse button that fires, while it is held
+	static DWORD stanceUntil = 0, lockAt = 0;
+	static bool leftWas = false, rightWas = false, stanceWas = false;
+	bool left = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0, rightDown = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
+	bool leftPressed = left && !leftWas, rightPressed = rightDown && !rightWas;
+	leftWas = left;
+	rightWas = rightDown;
+	DWORD now = GetTickCount();
+	if (button && !(GetAsyncKeyState(button) & 0x8000)) { button = 0; Log("action: button up after %d round(s)", g_actionShots); }
+	float origin[3], hit[3];
+	POINT cursor;
+	RECT client;
+	bool stance = false;
+	bool padAim = g_pad[2] != 0 || g_pad[3] != 0;	// the pad's right stick: facing that way, firing or not
+	if ((button || leftPressed || rightPressed || padAim || now < stanceUntil) && CursorRay(camPos, right, up, origin, &cursor, &client))
+	{
+		float t = (player->posZ - origin[2]) / dir[2];
+		for (int i = 0; i < 3; ++i) hit[i] = origin[i] + dir[i] * t;
+		float cutZ = g_isoCutHeight > 0 ? player->posZ + g_isoCutHeight : 1e9f;
+		bool onSurface = PickSurface(player->parentCell, origin, dir, cutZ, hit);
+		TESObjectREFR* hover = ExploreHover(origin, dir, cutZ, onSurface ? hit : nullptr);
+		// The pointer on an enemy: a friend under it is never locked (a companion crossing the line of fire, the
+		// Protectron in its pod in the Super-Duper Mart, 2026-12-19); shots then go along the line as with nobody there.
+		bool foe = hover && hover->baseForm && (hover->baseForm->typeID == kForm_NPC || hover->baseForm->typeID == kForm_Creature)
+			&& Condition("GetDead", hover) == 0 && Hostile(hover, player);
+		// Not for a click on the bar or the map. The pad's trigger fires wherever its pointer stands: aimed
+		// down the screen, the pointer was on the bar and the trigger did nothing (2026-12-19).
+		if (!button && (leftPressed || rightPressed)
+			&& (g_padTrigger || (!HudMouse((float)cursor.x, (float)cursor.y, (float)client.bottom, false)
+				&& !MinimapContains((float)cursor.x, (float)cursor.y, (float)client.right, (float)client.bottom))))
+		{
+			if (rightPressed) button = VK_RBUTTON;
+			else if ((!hover || foe) && Condition("IsWeaponOut", player) != 0) button = VK_LBUTTON;
+			if (button) { Log("action: firing with the %s button", button == VK_RBUTTON ? "right" : "left"); g_actionShots = 0; }
+		}
+		if (button || padAim) stanceUntil = now + 500;
+		stance = now < stanceUntil;
+		if (stance)
+		{
+			// The line of fire: from the player's chest to chest height over the point under the pointer.
+			float chest[3] = { player->posX, player->posY, player->posZ + kTargetHeight };
+			float to[3] = { hit[0] - chest[0], hit[1] - chest[1], hit[2] + kTargetHeight - chest[2] };
+			float flat = hypotf(to[0], to[1]);
+			if (flat < 250) to[2] = 0;	// a step beside the player is not a steep shot
+			if (flat > 30)				// the pointer on the player itself: the line stays as it was
+			{
+				player->rotZ = atan2f(to[0], to[1]);
+				for (int i = 0; i < 3; ++i) g_actionAim[i] = chest[i] + to[i] * (5000 / flat);
+				g_actionAimAt = now;
+			}
+			if (now - lockAt > 150)	// asking the game about everyone near is not for every frame
+			{
+				lockAt = now;
+				TESObjectREFR* lock = foe ? hover : nullptr;
+				float ux = sinf(player->rotZ), uy = cosf(player->rotZ), best = 1e9f;
+				if (!lock)
+					for (TESObjectREFR* a : NearbyActors())
+					{
+						float dx = a->posX - player->posX, dy = a->posY - player->posY;
+						float along = dx * ux + dy * uy, off = fabsf(dx * uy - dy * ux), toPointer = hypotf(a->posX - hit[0], a->posY - hit[1]);
+						if (a == g_playerTarget) toPointer -= 120;	// the one locked stays unless another is clearly nearer the pointer
+						if (a == player || along < 30 || along > 6000 || off > 100 + along * 0.18f || toPointer >= best) continue;
+						if (Condition("GetDead", a) != 0 || !Hostile(a, player)) continue;
+						// Not one behind a wall: the first thing between the two chests has to be it, or stand right by it.
+						float there[3] = { a->posX, a->posY, a->posZ + kTargetHeight };
+						RayHit met;
+						if (RayCast(player->parentCell, chest, there, &met) && met.ref != a
+							&& hypotf(met.pos[0] - there[0], met.pos[1] - there[1]) > 80) continue;
+						best = toPointer;
+						lock = a;
+					}
+				if (lock != g_playerTarget) Log("action: locked on %08lX %s", lock ? lock->refID : 0, lock ? RefName(lock) : "(nobody)");
+				g_playerTarget = lock;
+			}
+		}
+	}
+	if (!stance)
+	{
+		button = 0;
+		stanceUntil = 0;
+		if (stanceWas) g_playerTarget = nullptr;	// a pointer kept would steer a later shot at someone long gone
+		stanceWas = false;
+		return false;
+	}
+	stanceWas = true;
+	ClearGoal();
+	g_actionStance = true;
+	g_actionFire = button != 0;
+	if (across != 0 || upward != 0)
+	{
+		// The keys' screen direction seen from where the player faces, eight ways: Forward, Backward, the strafes.
+		int keys = StanceKeys(g_isoYaw * 3.14159265f / 180 + atan2f(across, upward) - player->rotZ);
+		g_wantForward = (keys & 1) != 0;
+		g_wantStrafe = keys >> 1;
+	}
+	return true;
+}
+
 static float g_cursorRay[6];	// the pointer's ray: origin, direction (debug "!drawn here")
 static void MouseWalk(PlayerCharacter* player, const float* camPos, const float* dir, const float* right, const float* up)
 {
 	g_wantForward = false;
+	g_wantStrafe = 0;
+	g_actionStance = g_actionFire = false;
 	// The right button's press, followed every frame so that a release outside a fight is not missed.
 	static bool rightWas = false;
 	bool rightDown = GetForegroundWindow() == g_hwnd && (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
@@ -696,7 +850,29 @@ static void MouseWalk(PlayerCharacter* player, const float* camPos, const float*
 			was[0] = across;
 			was[1] = upward;
 		}
-		if (across != 0 || upward != 0)
+		across += g_pad[0];	// the pad's left stick walks as the keys do, in any direction
+		upward += g_pad[1];
+		if (g_padUse)
+		{
+			// The pad's A in action mode, where the pointer aims: walk up to the nearest thing to use, or person to talk to.
+			g_padUse = false;
+			TESObjectREFR* nearest = nullptr;
+			float best = 450;
+			for (TESObjectREFR* thing : ExploreUsable())
+			{
+				float away = hypotf(thing->posX - player->posX, thing->posY - player->posY);
+				bool person = thing->baseForm && (thing->baseForm->typeID == kForm_NPC || thing->baseForm->typeID == kForm_Creature);
+				if (away >= best || thing->parentCell != player->parentCell || fabsf(thing->posZ - player->posZ) > 150) continue;
+				if (person && Condition("GetDead", thing) == 0 && Hostile(thing, player)) continue;
+				best = away;
+				nearest = thing;
+			}
+			Log("pad: use, nearest %08lX %s", nearest ? nearest->refID : 0, nearest ? RefName(nearest) : "(nothing near)");
+			if (nearest) { UseGoal(player, nearest); return; }
+		}
+		if (g_actionMode && budget < 0 && ActionStance(player, camPos, dir, right, up, across, upward)) return;
+		if (g_tactics && budget > 0) { if (across != 0 || upward != 0) TacPan(across, upward); }	// in its fights the keys move the view
+		else if (across != 0 || upward != 0)
 		{
 			ClearGoal();
 			player->rotZ = g_isoYaw * 3.14159265f / 180 + atan2f(across, upward);	// screen up = the camera's heading
@@ -707,16 +883,9 @@ static void MouseWalk(PlayerCharacter* player, const float* camPos, const float*
 
 	POINT cursor;
 	RECT client;
-	bool haveCursor = GetForegroundWindow() == g_hwnd && GetCursorPos(&cursor) && ScreenToClient(g_hwnd, &cursor)
-		&& GetClientRect(g_hwnd, &client) && cursor.x >= 0 && cursor.y >= 0 && cursor.x < client.right && cursor.y < client.bottom;
-	if (haveCursor)
+	float origin[3], hit[3];
+	if (CursorRay(camPos, right, up, origin, &cursor, &client))
 	{
-		float halfWidth = g_isoOrthoWidth / 2;
-		float halfHeight = halfWidth * client.bottom / client.right;
-		float sx = (cursor.x * 2.0f / client.right - 1) * halfWidth;
-		float sy = (1 - cursor.y * 2.0f / client.bottom) * halfHeight;
-		float origin[3], hit[3];
-		for (int i = 0; i < 3; ++i) origin[i] = camPos[i] + right[i] * sx + up[i] * sy;
 		float t = (player->posZ - origin[2]) / dir[2];	// dir[2] is never 0: pitch is below horizontal
 		for (int i = 0; i < 3; ++i) hit[i] = origin[i] + dir[i] * t;
 		// The real surface when the collision world has one there (slopes, stairs, upper floors).
@@ -762,7 +931,8 @@ static void MouseWalk(PlayerCharacter* player, const float* camPos, const float*
 			// Right button: the aimed-shot panel for the enemy under the pointer (Fallout 1's called shot).
 			if (rightPressed && thing && CombatPointedAt() == nullptr) CombatShootThing(thing);	// a thing, no enemy: fire at it
 			else if (rightPressed) CombatAimToggle();
-			if (down && CombatClick(hit, pressed)) ClearGoal();
+			if (g_tactics) { if (pressed && !TacClick(hit)) TacWalkOrder(hit, thing); }
+			else if (down && CombatClick(hit, pressed)) ClearGoal();
 			else if (pressed && thing) { UseGoal(player, thing); lastPlan = now; }
 			else if (pressed) { aim(); SetGoal(player, ground[0], ground[1], ground[2], nullptr); lastPlan = now; holdWalk = true; }
 		}
@@ -770,6 +940,7 @@ static void MouseWalk(PlayerCharacter* player, const float* camPos, const float*
 		{
 			// Exploring: click a thing to walk up and use it, click or drag on the ground to walk there.
 			TESObjectREFR* hover = ExploreHover(origin, dir, cutZ, onSurface ? hit : nullptr);
+			if (g_tactics) TacExplore(hit, false);
 			if (rightPressed) Log("right: pointer (%ld %ld) over %08lX", cursor.x, cursor.y, hover ? hover->refID : 0);
 			// Right button on a character: attack it (asks once more first), as Fallout 1's attack cursor.
 			if (rightPressed && hover && hover->baseForm && (hover->baseForm->typeID == kForm_NPC || hover->baseForm->typeID == kForm_Creature))
@@ -801,7 +972,7 @@ static void MouseWalk(PlayerCharacter* player, const float* camPos, const float*
 					else { asked = hover->refID; askedAt = now; HudLog((std::string(RefName(hover)) + " is not yours. Click again to steal it.").c_str()); }
 				}
 				else if (hover) UseGoal(player, hover);
-				else { aim(); SetGoal(player, ground[0], ground[1], ground[2], nullptr); holdWalk = true; }
+				else { aim(); if (g_tactics) TacExplore(ground, true); SetGoal(player, ground[0], ground[1], ground[2], nullptr); holdWalk = true; }
 				lastPlan = now;
 			}
 		}
@@ -813,6 +984,7 @@ static void MouseWalk(PlayerCharacter* player, const float* camPos, const float*
 		if (down && !pressed && holdWalk && (walking || budget < 0) && now - lastPlan > 300)
 		{
 			aim();
+			if (g_tactics) TacExplore(ground, true);
 			lastPlan = now;
 			float dx = ground[0] - (walking ? g_goal.x : player->posX), dy = ground[1] - (walking ? g_goal.y : player->posY);
 			if (dx * dx + dy * dy > 80 * 80) SetGoal(player, ground[0], ground[1], ground[2], nullptr);
@@ -1141,6 +1313,7 @@ static void ShowBodyInTalk(PlayerCharacter* player, bool show)
 	UInt8* arms = *(UInt8**)((UInt8*)player + G(0x5F0, 0x694));
 	if (!body || body == arms) return;
 	*(UInt32*)(body + 0x30) &= ~1u;
+	if (FigureShown()) *(float*)(body + 0xB4) = *(float*)(body + 0xB8) = 1;	// a BSFadeNode: the Pip-Boy fades it out
 	if (arms) { *(UInt32*)(arms + 0x30) |= 1; armsLeftOut = arms; }
 }
 
@@ -1151,15 +1324,37 @@ static void ShowBodyInTalk(PlayerCharacter* player, bool show)
 // The sun: ShadowSceneNode (0x0116EFB8) +0xE0, its ShadowSceneLight +0xF8, an NiDirectionalLight (vtable
 // 0x00E230BC) under an unturned node; its direction is its rotation's first column (local +0x34, world
 // +0x68) and +0xF0. What the sky writes there is kept, and put back when the mode leaves the view.
+static UInt8* SunLight()
+{
+	UInt8* scene = *(UInt8**)G(0x0116EFB8, 0x011F91C8);
+	UInt8* holder = scene ? *(UInt8**)(scene + 0xE0) : nullptr;
+	UInt8* light = holder ? *(UInt8**)(holder + 0xF8) : nullptr;
+	return light && *(UInt32*)light == G(0x00E230BC, 0x0109D7B4) ? light : nullptr;
+}
+
+static void TurnLight(UInt8* light, const float d[3])	// d: the way it shines, of length 1, not straight down
+{
+	float* local = (float*)(light + 0x34);
+	float* world = (float*)(light + 0x68);
+	float flat = sqrtf(d[0] * d[0] + d[1] * d[1]);
+	float side[3] = { -d[1] / flat, d[0] / flat, 0 };
+	float up[3] = { d[1] * side[2] - d[2] * side[1], d[2] * side[0] - d[0] * side[2], d[0] * side[1] - d[1] * side[0] };
+	for (int row = 0; row < 3; ++row)
+	{
+		local[row * 3] = world[row * 3] = d[row];
+		local[row * 3 + 1] = world[row * 3 + 1] = side[row];
+		local[row * 3 + 2] = world[row * 3 + 2] = up[row];
+	}
+	memcpy(light + 0xF0, d, 12);
+}
+
 static void SunFollowView(bool on)
 {
 	static UInt8* light = nullptr;
 	static float real[9], written[3];
 	static bool turned = false;
-	UInt8* scene = *(UInt8**)G(0x0116EFB8, 0x011F91C8);
-	UInt8* holder = scene ? *(UInt8**)(scene + 0xE0) : nullptr;
-	UInt8* now = holder ? *(UInt8**)(holder + 0xF8) : nullptr;
-	if (!now || *(UInt32*)now != G(0x00E230BC, 0x0109D7B4)) return;
+	UInt8* now = SunLight();
+	if (!now) return;
 	if (now != light) { light = now; turned = false; }
 	float* local = (float*)(light + 0x34);
 	float* world = (float*)(light + 0x68);
@@ -1179,18 +1374,52 @@ static void SunFollowView(bool on)
 	float down = real[6] < -0.34f ? real[6] : -0.34f;	// at least 20 degrees up, night and dawn too
 	float flat = sqrtf(1 - down * down);
 	float d[3] = { sinf(yaw) * flat, cosf(yaw) * flat, down };
-	float side[3] = { -cosf(yaw), sinf(yaw), 0 };
-	float up[3] = { d[1] * side[2] - d[2] * side[1], d[2] * side[0] - d[0] * side[2], d[0] * side[1] - d[1] * side[0] };
-	for (int row = 0; row < 3; ++row)
-	{
-		local[row * 3] = world[row * 3] = d[row];
-		local[row * 3 + 1] = world[row * 3 + 1] = side[row];
-		local[row * 3 + 2] = world[row * 3 + 2] = up[row];
-	}
-	memcpy(worldDir, d, sizeof(d));
+	TurnLight(light, d);
 	memcpy(written, d, sizeof(d));
 	turned = true;
 }
+
+// The figure on the full Fallout 1 interface's item page stands in a light of its own, whatever the room or the hour:
+// the same light, shining from over the camera's shoulder while the page is open. Its colours (NiLight): dimmer +0xC4,
+// ambient +0xC8, diffuse +0xD4.
+static void FigureLight(bool on)
+{
+	static UInt8* light = nullptr;	// the one changed, until it is put back
+	static UInt8 real[4][0x24];
+	static const int kParts[4][2] = { { 0x34, 0x24 }, { 0x68, 0x24 }, { 0xC4, 0x1C }, { 0xF0, 0xC } };
+	UInt8* now = SunLight();
+	if (light && now == light && !on) for (int i = 0; i < 4; ++i) memcpy(light + kParts[i][0], real[i], kParts[i][1]);
+	if (now != light || !on) light = nullptr;
+	if (!now || !on) return;
+	float pos[3], dir[3], right[3], up[3];
+	if (!TalkCamera(pos, dir, right, up)) return;
+	float* colours = (float*)(now + 0xC4);
+	if (!light)
+	{
+		for (int i = 0; i < 4; ++i) memcpy(real[i], now + kParts[i][0], kParts[i][1]);
+		Log("figure: its light was dimmer %.2f, ambient %.2f %.2f %.2f, diffuse %.2f %.2f %.2f", colours[0], colours[1], colours[2], colours[3], colours[4], colours[5], colours[6]);
+	}
+	light = now;
+	float d[3], length = 0;
+	for (int i = 0; i < 3; ++i) { d[i] = dir[i] + right[i] * 0.6f - (i == 2 ? 0.6f : 0); length += d[i] * d[i]; }
+	for (float& v : d) v /= sqrtf(length);
+	TurnLight(light, d);
+	static const float lit[7] = { 1, 0.65f, 0.65f, 0.65f, 1.3f, 1.25f, 1.15f };
+	memcpy(colours, lit, sizeof lit);
+	TESObjectCELL* cell = PlayerCharacter::GetSingleton()->parentCell;	// indoors the game brightens what is lit: face and hands burnt out to white
+	if (cell && (*(UInt32*)((UInt8*)cell + 0x24) & 1)) for (int i = 4; i < 7; ++i) colours[i] *= 0.4f;
+}
+// And on black outdoors too: without the sky (its root node, Sky +4), and with the wipe before the world black (ClearHook).
+static void FigureSky(bool hide)
+{
+	static UInt8* hidden = nullptr;
+	UInt8* sky = *(UInt8**)G(0x0107A0E8, 0x011DEA20);
+	UInt8* root = sky ? *(UInt8**)(sky + 4) : nullptr;
+	if (hidden && !hide && hidden == root) *(UInt32*)(root + 0x30) &= ~1u;
+	if (hide && root && !(*(UInt32*)(root + 0x30) & 1)) { *(UInt32*)(root + 0x30) |= 1; hidden = root; }
+	else if (!hide || hidden != root) hidden = nullptr;
+}
+
 // The sky writes the sun's rotation into the light in the Sun's update (vtable 0x00DE804C, slot 3 =
 // 0x00580050, thiscall with two arguments), after the camera's: turned from the camera hook, the light was
 // put back before it was drawn (2026-12-17). So it is turned straight after that write.
@@ -1201,8 +1430,46 @@ static void __fastcall SunUpdateHook(void* sun, void*, void* a, void* b)
 	SunFollowView(g_sunFollows);
 }
 
+// The camera's node put where the close-up of a face or of the inventory's figure is filmed from, in perspective (talk.cpp).
+static UInt8* g_cameraNode = nullptr;	// the player camera's, set by the hook below each frame
+static bool CloseUp(UInt8* node)
+{
+	float face[3], faceDir[3], faceRight[3], faceUp[3];
+	if (!TalkCamera(face, faceDir, faceRight, faceUp)) return false;
+	float* rot = (float*)(node + 0x34);
+	for (int row = 0; row < 3; ++row)
+	{
+		rot[row * 3 + 0] = faceRight[row];
+		rot[row * 3 + 1] = faceDir[row];
+		rot[row * 3 + 2] = faceUp[row];
+	}
+	memcpy(node + 0x58, face, sizeof(face));
+	RECT client;
+	UInt8* camera = WorldCamera();
+	if (camera && GetClientRect(g_hwnd, &client) && client.right > 0)
+	{
+		float* f = (float*)(camera + 0xDC);
+		TalkFrustum((float)client.bottom / client.right, &f[0], &f[1], &f[2], &f[3], &f[4], &f[5]);
+		camera[0xF4] = 0;
+	}
+	return true;
+}
+
+static void UpdateNode(UInt8* node, void* updateData) { ((void (__thiscall*)(UInt8*, void*))G(0x008264C0, 0x00A59C60))(node, updateData); }
+
+// Behind a menu the game shows one picture of the world, taken as the menu opens (Main::RenderMenuBackground), and moves no
+// camera: the inventory's figure stood still. So each frame the camera goes on round it, and a byte of the game's asks for a new picture.
+void FigureTurn()
+{
+	if (!g_cameraNode || !CloseUp(g_cameraNode)) return;
+	float updateData[4] = {};	// NiUpdateData: the time and a few switches, all off
+	UpdateNode(g_cameraNode, updateData);
+	*(UInt8*)G(0x01075A0A, 0x011D890A) = 1;
+}
+
 static void __fastcall CameraNodeUpdateHook(UInt8* node, void*, void* updateData)
 {
+	g_cameraNode = node;
 	ActionsFrame();
 	CombatFrame();
 	if (g_iso)
@@ -1216,42 +1483,22 @@ static void __fastcall CameraNodeUpdateHook(UInt8* node, void*, void* updateData
 			CALL_MEMBER_FN(crosshair, SetFloatValue)(0xFA3, 0, true);
 	}
 	PlayerCharacter* player = PlayerCharacter::GetSingleton();
-	float face[3], faceDir[3], faceRight[3], faceUp[3];
-	bool headShot = g_iso && player && !MenuVisible(kMenuType_RaceSex) && TalkCamera(face, faceDir, faceRight, faceUp);
-	ShowBodyInTalk(player, g_iso && player && !headShot && !player->bThirdPerson && (MenuVisible(kMenuType_Dialog) || MenuVisible(kMenuType_Barter)));
-	if (headShot)
-	{
-		// A talking head: the face close-up, in perspective (talk.cpp).
-		float* rot = (float*)(node + 0x34);
-		for (int row = 0; row < 3; ++row)
-		{
-			rot[row * 3 + 0] = faceRight[row];
-			rot[row * 3 + 1] = faceDir[row];
-			rot[row * 3 + 2] = faceUp[row];
-		}
-		memcpy(node + 0x58, face, sizeof(face));
-		RECT client;
-		UInt8* camera = WorldCamera();
-		if (camera && GetClientRect(g_hwnd, &client) && client.right > 0)
-		{
-			float* f = (float*)(camera + 0xDC);
-			TalkFrustum((float)client.bottom / client.right, &f[0], &f[1], &f[2], &f[3], &f[4], &f[5]);
-			camera[0xF4] = 0;
-		}
-	}
+	bool headShot = g_iso && player && !MenuVisible(kMenuType_RaceSex) && CloseUp(node);
+	FigureSky(FigureShown());
+	ShowBodyInTalk(player, player && (FigureShown() || (g_iso && !headShot && !player->bThirdPerson && (MenuVisible(kMenuType_Dialog) || MenuVisible(kMenuType_Barter)))));
 	// Not in the face editor (Pinkerton's surgery): the game shows the face from the first-person camera and
 	// puts the player in first person for it; the mode put third person back 147 times, the preview black
 	// (2026-12-03). After it closes, third person is asked for again here.
-	else if (g_iso && player && !MenuVisible(kMenuType_RaceSex))
+	if (!headShot && g_iso && player && !MenuVisible(kMenuType_RaceSex))
 	{
 		// The game can put the player back into first person by itself (Operation Anchorage does for its
 		// wake-up scene, 2026-11-23): the body is then not drawn, and the view shows only the ring. The
 		// mode asks for third person again, at most twice a second (the switch takes a frame or two).
 		// Not during a talk without a talking head: the game holds first person through it, and the request
 		// went out twice a second for a whole conversation (274 times with an Enclave scientist, 2026-11-25).
-		// Nor in a barter opened from a talk: Tobar's, 2026-11-25.
+		// Nor in a barter opened from a talk (Tobar's, 2026-11-25), or a repair (Moira's; menu 0x422, which FOSE has no name for).
 		static DWORD lastAsked = 0;
-		if (!player->bThirdPerson && !MenuVisible(kMenuType_Dialog) && !MenuVisible(kMenuType_Barter) && GetTickCount() - lastAsked > 500)
+		if (!player->bThirdPerson && !MenuVisible(kMenuType_Dialog) && !MenuVisible(kMenuType_Barter) && !MenuVisible(0x422) && GetTickCount() - lastAsked > 500)
 		{
 			lastAsked = GetTickCount();
 			((bool (__thiscall*)(PlayerCharacter*, char))G(0x00775430, 0x00950110))(player, 0);
@@ -1275,8 +1522,10 @@ static void __fastcall CameraNodeUpdateHook(UInt8* node, void*, void* updateData
 		}
 		float* pos = (float*)(node + 0x58);
 		float back = g_isoDistance;
-		pos[0] = player->posX - dir[0] * back;
-		pos[1] = player->posY - dir[1] * back;
+		float middle[2] = { player->posX, player->posY };
+		TacFocus(middle);
+		pos[0] = middle[0] - dir[0] * back;
+		pos[1] = middle[1] - dir[1] * back;
 		// The height the view follows eases after the player's, about a quarter second behind: following it
 		// at once bobbed the whole picture over rocks, rubble and stairs (YouTube comment, 2026-12-18). A
 		// change of more than 300 (a door, an elevator, a load) is taken at once.
@@ -1327,6 +1576,12 @@ static void __fastcall CameraNodeUpdateHook(UInt8* node, void*, void* updateData
 			f[0] = -f[1];
 			f[2] = f[1] * client.bottom / client.right;
 			f[3] = -f[2];
+			if (Fo1() && (MenuVisible(kMenuType_Dialog) || MenuVisible(kMenuType_Barter)))	// the player in the middle of the talking screen's picture tube, 259 of the screen's 960 up (talk.cpp's kTubeTop)
+			{
+				float up = f[2] * 259 / 480;
+				f[2] -= up;
+				f[3] -= up;
+			}
 			f[4] = 10;
 			f[5] = g_isoDistance * 4;
 			camera[0xF4] = 1;
@@ -1350,7 +1605,7 @@ static void __fastcall CameraNodeUpdateHook(UInt8* node, void*, void* updateData
 		}
 	}
 	g_sunFollows = g_iso && !headShot && player && player->parentCell && !(*((UInt8*)player->parentCell + 0x24) & 1) && !MenuVisible(kMenuType_RaceSex);
-	((void (__thiscall*)(UInt8*, void*))G(0x008264C0, 0x00A59C60))(node, updateData);
+	UpdateNode(node, updateData);
 }
 
 // Replacement for NiCamera::SetViewFrustum (0x00839F90, a 0x94-byte leaf the engine calls about
@@ -1410,7 +1665,7 @@ static bool g_pointerMenu = false;
 static bool g_gameCursorShown = false;	// such a menu, but one where the game draws its own cursor
 
 // A tile anywhere under root, by name.
-static Tile* FindTile(Tile* tile, const char* name, int depth)
+Tile* FindTile(Tile* tile, const char* name, int depth)
 {
 	if (!tile || depth > 12) return nullptr;
 	if (tile->name.m_data && !strcmp(tile->name.m_data, name)) return tile;
@@ -1468,6 +1723,12 @@ static void PlacePipboyPages()
 		Menu* menu = MenuVisible(page.type) ? (Menu*)InterfaceManager::GetMenuByType(page.type) : nullptr;
 		Tile* root = menu ? (Tile*)menu->GN(tileMenu, tile) : nullptr;
 		if (!root) continue;
+		if (Fo1())	// laid out for the whole height of the screen, 1280 wide (tools/fo1_menus.py)
+		{
+			CALL_MEMBER_FN(root, SetFloatValue)(kTileValue_x, (width - 1280) / 2, true);
+			CALL_MEMBER_FN(root, SetFloatValue)(kTileValue_y, 0, true);
+			continue;
+		}
 		CALL_MEMBER_FN(root, SetFloatValue)(kTileValue_x, g_iso ? (width - 1024) / 2 : 0, true);
 		CALL_MEMBER_FN(root, SetFloatValue)(kTileValue_y, g_iso ? (960 - 768) / 2.0f : 0, true);
 		Tile* back = FindTile(root, page.backdrop, 10);	// two levels down at most: the search stays short on the map's many markers
@@ -1532,6 +1793,30 @@ static void __cdecl AdjustScissor(LONG* rect)
 	rect[3] = (LONG)(rect[3] * down + 0.5f);
 }
 
+// The rectangles are first cut off at 1280, that screen's width; a flat page 1280 wide in the middle of a wide screen
+// reaches further (the full Fallout 1 interface's maps and skill numbers lost their right ends, 2026-12-21).
+static float __cdecl FlatPageWidth()
+{
+	int width = *(int*)G(0x00F4CC4C, 0x0118947C), height = *(int*)G(0x00F4CC50, 0x01189480);
+	return (g_iso || Fo1()) && height > 0 ? (std::max)(1280.0f, width * 960.0f / height) : 1280.0f;
+}
+// The same cut where a changed tile works its rectangle out again (a quest's objectives lost their ends).
+static float __cdecl ClipScreen(float screen) { return screen == 1280 ? FlatPageWidth() : screen; }
+#ifdef GAME_NV
+__declspec(naked) static void ClipScreenHook()	// in place of "fld [ebp - 17Ch]", the screen's width
+{
+	__asm
+	{
+		push dword ptr [ebp - 0x17C]
+		call ClipScreen
+		add esp, 4
+		ret
+	}
+}
+#else
+static float __cdecl ClipRight(float right, float screen) { return (std::min)(right, ClipScreen(screen)); }	// in place of the game's min()
+#endif
+
 __declspec(naked) static void ScissorHook()
 {
 	__asm
@@ -1554,6 +1839,16 @@ __declspec(naked) static void ScissorHook()
 // 1280x720 the two spaces agree). The test's "cmp byte [esp+0x17], 0" (5 bytes, 0x00625259), reached
 // only with a rectangle, is replaced by a jump here: the rectangle on its stack is scaled as AdjustScissor
 // scales the drawn one, then the instruction is repeated (its flags are the next jump's).
+// The game then compares it with the pointer's place times the manager's +0x4D0 (4/3 at 16:9) when that byte is set:
+// drawn flat, that is one screen, so a list answered only where the two overlap (2026-12-21).
+static void __cdecl AdjustPickBounds(LONG* rect)
+{
+	AdjustScissor(rect);
+	UInt8* manager = *(UInt8**)0x01075B24;
+	if (g_flatPipboy && manager && ((UInt8*)rect)[0x17 - 0x20])
+		for (int i = 0; i < 4; i += 2) rect[i] = (LONG)(rect[i] * *(float*)(manager + 0x4D0));
+}
+
 __declspec(naked) static void PickBoundsHook()
 {
 	__asm
@@ -1561,7 +1856,7 @@ __declspec(naked) static void PickBoundsHook()
 		pushad
 		lea eax, [esp + 0x40]	// the rectangle at the caller's esp + 0x20, past the saved registers
 		push eax
-		call AdjustScissor
+		call AdjustPickBounds
 		add esp, 4
 		popad
 		cmp byte ptr [esp + 0x17], 0	// the replaced instruction
@@ -1668,6 +1963,20 @@ __declspec(naked) static void UIMessageHook()
 	}
 }
 
+#ifndef GAME_NV
+// A cell's encounter zone while a save loads: a thing whose contents are made before the game has linked its cell
+// gets the zone's form number in place of the zone, and the game crashed reading it (0x004EC081, number 0x35AAA
+// from the Super-Duper Mart's cell, 2026-12-22; seen once before, 2026-11). The number is looked up here.
+static TESForm* __fastcall LinkedZone(TESObjectREFR* ref)
+{
+	TESForm* zone = ((TESForm*(__thiscall*)(TESObjectREFR*))0x004EBFC0)(ref);
+	TESForm* linked = zone ? LookupFormByID((UInt32)zone) : nullptr;
+	if (!linked || linked->typeID != kFormType_EncounterZone) return zone;
+	Log("load: encounter zone %08lX was not linked yet", (UInt32)zone);
+	return linked;
+}
+#endif
+
 static void InstallCameraHook()
 {
 #ifdef GAME_NV
@@ -1685,6 +1994,21 @@ static void InstallCameraHook()
 	if (*(UInt8*)G(0x00B0D970, 0x00B97D20) == 0xA1 && *(UInt32*)G(0x00B0D971, 0x00B97D21) == G(0x01175A98, 0x011FFA10))
 		WriteRelJump(G(0x00B0D970, 0x00B97D20), (UInt32)ScissorHook);
 	else Log("clip hook NOT installed: unexpected code at the scissor function");
+	UInt32 cut = G(0x00BED63B, 0x00A07B47);	// "call <1280>" where a tile's clip rectangle is cut to its screen
+	if (*(UInt8*)cut == 0xE8 && cut + 5 + *(UInt32*)(cut + 1) == G(0x0061A690, 0x00706E80)) WriteRelCall(cut, (UInt32)FlatPageWidth);
+	else Log("clip width NOT patched: unexpected code at %08lX", cut);
+#ifdef GAME_NV
+	for (UInt32 at : { 0x00A06816, 0x00A06833 })	// "fld <the screen's width>", twice: compared, then taken
+		if (*(UInt16*)at == 0x85D9 && *(UInt32*)(at + 2) == 0xFFFFFE84)
+		{
+			WriteRelCall(at, (UInt32)ClipScreenHook);
+			SafeWrite8(at + 5, 0x90);
+		}
+		else Log("clip width NOT patched: unexpected code at %08lX", at);
+#else
+	if (*(UInt8*)0x00BF31E6 == 0xE8 && 0x00BF31EB + *(UInt32*)0x00BF31E7 == 0x0090D870) WriteRelCall(0x00BF31E6, (UInt32)ClipRight);
+	else Log("clip width NOT patched: unexpected code at 00BF31E6");
+#endif
 #ifdef GAME_NV
 	if (*(UInt32*)0x00AA5ED7 == 0xF11415FF && *(UInt16*)0x00AA5EDB == 0x00FD)	// "call [VirtualAlloc]"; a heap replacer's own code is left alone
 	{
@@ -1698,6 +2022,8 @@ static void InstallCameraHook()
 	}
 	else Log("pick hook NOT installed: unexpected code at 00712C1B");
 #else
+	if (*(UInt8*)0x004EC070 == 0xE8 && 0x004EC075 + *(UInt32*)0x004EC071 == 0x004EBFC0) WriteRelCall(0x004EC070, (UInt32)LinkedZone);
+	else Log("encounter zone guard NOT installed: unexpected code at 004EC070");
 	if (*(UInt32*)0x00625259 == 0x17247C80 && *(UInt8*)0x0062525D == 0) WriteRelJump(0x00625259, (UInt32)PickBoundsHook);
 	else Log("pick hook NOT installed: unexpected code at 00625259");
 #endif
@@ -1816,6 +2142,9 @@ void IsoRingWanted(bool player, float reach)
 static void __fastcall SetupCameraHook(void* renderer, void*, const float* pos, const float* dir, const float* up,
 	const float* right, const CamFrustum* frustum, const float* viewport)
 {
+	bool figure = FigureShown();
+	if (figure) ShowBodyInTalk(PlayerCharacter::GetSingleton(), true);	// again: the game leaves it out between the camera's update and here
+	FigureLight(figure);
 	g_origSetupCamera(renderer, pos, dir, up, right, frustum, viewport);
 	IDirect3DDevice9* device = *(IDirect3DDevice9**)((UInt8*)renderer + 0x288);
 	g_isoCamOn = g_iso && frustum->ortho && fabsf(pos[0] - g_isoCamPos[0]) < 1
@@ -1922,7 +2251,8 @@ static void DrawRing(IDirect3DDevice9* d, const char* when, bool rebind)
 	if (g_ringDebug) Log("ringdbg ring's moment: %s, after %d world draws (target %p depth %p; wanted %d, reach %.0f)", when, g_worldDraws, g_worldTarget, g_worldDepth, g_ringPlayer, g_ringReach);
 	PlayerCharacter* player = PlayerCharacter::GetSingleton();
 	D3DSURFACE_DESC desc;
-	if (!g_iso || !player || (!g_ringPlayer && g_ringReach <= 0) || !g_worldTarget || !g_worldDepth || FAILED(g_worldTarget->GetDesc(&desc))) return;
+	const std::vector<FloorVertex>& tiles = TacTiles();
+	if (!g_iso || !player || (!g_ringPlayer && g_ringReach <= 0 && !g_actionStance && tiles.empty()) || !g_worldTarget || !g_worldDepth || FAILED(g_worldTarget->GetDesc(&desc))) return;
 	IDirect3DStateBlock9* saved = nullptr;	// made and let go each time: a state block kept would stop the device's reset
 	if (FAILED(d->CreateStateBlock(D3DSBT_ALL, &saved)) || !saved) return;
 	IDirect3DSurface9* target = nullptr, *depth = nullptr;
@@ -1954,11 +2284,64 @@ static void DrawRing(IDirect3DDevice9* d, const char* when, bool rebind)
 	d->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
 	d->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
 	float feet[3] = { player->posX, player->posY, player->posZ };
-	if (g_ringPlayer) RingBand(d, feet, 34, 10, 235, (float)desc.Width, (float)desc.Height, g_ringTilt);
+	if (!tiles.empty())
+	{
+		// The tactics mode's hexes: paint on the floor, brought 10 nearer the camera so that the floor does not hide it.
+		static std::vector<RingVertex> flat;
+		flat.clear();
+		for (const FloorVertex& v : tiles)
+		{
+			float p[3];
+			for (int i = 0; i < 3; ++i) p[i] = v.p[i] - g_ringCam.dir[i] * 10;
+			flat.push_back(RingPoint(p, (float)desc.Width, (float)desc.Height, 0));
+			flat.back().colour = v.colour;
+		}
+		// Then once more, faint, where something is in front: a stone on rough ground, a counter, a tank.
+		for (int hidden = 0; hidden < 2; ++hidden)
+		{
+			if (hidden) for (RingVertex& v : flat) v.colour = (v.colour & 0x00FFFFFF) | ((v.colour >> 24) * 2 / 5) << 24;
+			d->SetRenderState(D3DRS_ZFUNC, hidden ? D3DCMP_GREATER : D3DCMP_LESSEQUAL);
+			for (size_t first = 0; first < flat.size(); first += 30000)
+				g_origDrawUP(d, D3DPT_TRIANGLELIST, (UINT)((std::min)(flat.size() - first, (size_t)30000) / 3), &flat[first], sizeof(RingVertex));
+		}
+		d->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+	}
+	else if (g_ringPlayer) RingBand(d, feet, 34, 10, 235, (float)desc.Width, (float)desc.Height, g_ringTilt);
 	// The move ring is not hidden by what stands in front: behind shelves and walls it showed only in
 	// pieces, and it is there to be read (the fight in Super-Duper Mart's back room, 2026-12-16).
 	d->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE);
 	if (g_ringReach > 0) RingBand(d, feet, g_ringReach, 6, 170, (float)desc.Width, (float)desc.Height, nullptr);
+	// Action mode: the line of fire, a sight's beam from the gun's muzzle (its "ProjectileNode"; else the hand's
+	// "Weapon" node, else the chest) to the middle of whoever is locked on, else 1200 units along the aim, level as
+	// the shots fly, and fading out. A soft strip four pixels wide (at 1080 lines), over everything like the move ring.
+	// Not with fists or a blade: a line to someone across the room promised a hit a bat cannot make.
+	if (g_actionStance && CombatPlayerHasGun())
+	{
+		float from[3] = { feet[0], feet[1], feet[2] + kTargetHeight }, to[3], along[3];
+		UInt8* body = Condition("IsWeaponOut", player) != 0 ? SceneNode(player) : nullptr;	// holstered, the gun is at the hip
+		UInt8* tip = FindBone(body, "ProjectileNode");
+		if (!tip) tip = FindBone(body, "Weapon");
+		if (tip) memcpy(from, tip + 0x8C, sizeof from);	// the node's place in the world
+		TESObjectREFR* lock = g_playerTarget;
+		UInt8* theirs = lock ? SceneNode(lock) : nullptr;
+		const float* middle = theirs ? *(float**)(theirs + 0x20) : nullptr;	// its drawn bound: a gecko's middle is well under chest height
+		for (int i = 0; i < 3; ++i)
+			along[i] = lock ? (middle ? middle[i] : (&lock->posX)[i] + (i == 2 ? kTargetHeight : 0)) - from[i] : g_actionAim[i] - (feet[i] + (i == 2 ? kTargetHeight : 0));
+		float length = sqrtf(along[0] * along[0] + along[1] * along[1] + along[2] * along[2]), reach = lock ? length : 1200;
+		if (length > 20)
+		{
+			for (int i = 0; i < 3; ++i) to[i] = from[i] + along[i] * (reach / length);
+			RingVertex ends[2] = { RingPoint(from, (float)desc.Width, (float)desc.Height, 210), RingPoint(to, (float)desc.Width, (float)desc.Height, lock ? 210 : 0) };
+			float nx = ends[0].y - ends[1].y, ny = ends[1].x - ends[0].x, across = hypotf(nx, ny), half = 2.0f * desc.Height / 1080;
+			if (across > 1)
+				for (int side = -1; side <= 1; side += 2)
+				{
+					RingVertex strip[4] = { ends[0], ends[0], ends[1], ends[1] };	// the middle of the line, then its clear edge
+					for (int i = 1; i < 4; i += 2) { strip[i].x += side * nx * half / across; strip[i].y += side * ny * half / across; strip[i].colour &= 0x00FFFFFF; }
+					g_origDrawUP(d, D3DPT_TRIANGLESTRIP, 2, strip, sizeof(RingVertex));
+				}
+		}
+	}
 	if (rebind)
 	{
 		g_origSetRenderTarget(d, 0, target);
@@ -1981,9 +2364,17 @@ static void RingOnDraw(IDirect3DDevice9* d, UINT triangles)
 		d->GetRenderState(D3DRS_ZENABLE, &depthTest);
 		if (!depthTest) { DrawRing(d, "first full-screen pass", true); return; }
 	}
-	if (!g_isoCamOn || g_worldDraws++) return;
-	IDirect3DSurface9* s = nullptr;
-	if (SUCCEEDED(d->GetRenderTarget(0, &s)) && s) { g_worldTarget = s; s->Release(); }
+	if (!g_isoCamOn || (g_worldDraws && g_worldDraws++)) return;
+	// Near water the same camera draws the water's own small picture first (Goodsprings' well: the ring and the
+	// hexes went into that, and none were seen). The world's picture is the one as big as the window's.
+	IDirect3DSurface9* s = nullptr, *back = nullptr;
+	D3DSURFACE_DESC size = {}, window = {};
+	if (SUCCEEDED(d->GetRenderTarget(0, &s)) && s) { s->GetDesc(&size); s->Release(); }
+	if (SUCCEEDED(d->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back)) && back) { back->GetDesc(&window); back->Release(); }
+	if (g_ringDebug) Log("ringdbg first world draw into %p, %u x %u, the window's %u x %u", s, size.Width, size.Height, window.Width, window.Height);
+	if (!s || size.Width < window.Width || size.Height < window.Height) return;
+	g_worldDraws = 1;
+	g_worldTarget = s;
 	s = nullptr;
 	if (SUCCEEDED(d->GetDepthStencilSurface(&s)) && s) { g_worldDepth = s; s->Release(); }
 }
@@ -2030,6 +2421,8 @@ static void DrawFoeArrows(IDirect3DDevice9* d)
 	RECT client, clip;
 	bool shown = g_iso && !MenuMode();
 	int n = shown ? CombatFoesOffScreen(at, acting, 32) : 0;
+	TacBar bars[32];
+	int barCount = shown ? TacBars(bars, 32) : 0;
 	IDirect3DSurface9* back = nullptr;
 	D3DSURFACE_DESC desc;
 	if (!shown || !GetClientRect(g_hwnd, &client) || client.right <= 0 || FAILED(d->GetRenderTarget(0, &back)) || !back) return;
@@ -2039,7 +2432,7 @@ static void DrawFoeArrows(IDirect3DDevice9* d)
 	static std::vector<RingVertex> map;
 	map.clear();
 	bool mapShown = MinimapBuild((float)desc.Width, (float)desc.Height, g_isoYaw, map, &clip);
-	if (!n && !mapShown) return;
+	if (!n && !mapShown && !barCount) return;
 	IDirect3DStateBlock9* saved = nullptr;
 	if (FAILED(d->CreateStateBlock(D3DSBT_ALL, &saved)) || !saved) return;
 	float w = (float)desc.Width, h = (float)desc.Height, sx = w / client.right, sy = h / client.bottom;
@@ -2100,6 +2493,28 @@ static void DrawFoeArrows(IDirect3DDevice9* d)
 	if (count && SUCCEEDED(d->BeginScene()))
 	{
 		g_origDrawUP(d, D3DPT_TRIANGLELIST, count / 3, tris, sizeof(RingVertex));
+		d->EndScene();
+	}
+	if (barCount && SUCCEEDED(d->BeginScene()))	// health over the heads of a tactics fight
+	{
+		static std::vector<RingVertex> boxes;
+		boxes.clear();
+		auto box = [&](float x0, float y0, float x1, float y1, D3DCOLOR colour) {
+			RingVertex c[4] = { { x0, y0, 0, 1, colour }, { x1, y0, 0, 1, colour }, { x0, y1, 0, 1, colour }, { x1, y1, 0, 1, colour } };
+			for (int i : { 0, 1, 2, 2, 1, 3 }) boxes.push_back(c[i]);
+		};
+		for (int i = 0; i < barCount; ++i)
+		{
+			float x = bars[i].at.x * sx, y = bars[i].at.y * sy, half = h * 0.024f, thick = h * 0.005f, rim = h * 0.0015f;
+			box(x - half - rim, y - rim, x + half + rim, y + thick + rim, D3DCOLOR_ARGB(210, 0, 0, 0));
+			box(x - half, y, x - half + 2 * half * bars[i].part, y + thick, bars[i].foe ? D3DCOLOR_ARGB(240, 225, 60, 40) : D3DCOLOR_ARGB(240, 60, 220, 90));
+			if (bars[i].acting)	// a pointer over whoever's turn it is
+			{
+				float s = h * 0.009f, top = y - rim * 3 - s * 1.4f;
+				for (const RingVertex& v : { RingVertex{ x - s, top, 0, 1, D3DCOLOR_ARGB(240, 255, 220, 90) }, RingVertex{ x + s, top, 0, 1, D3DCOLOR_ARGB(240, 255, 220, 90) }, RingVertex{ x, top + s * 1.4f, 0, 1, D3DCOLOR_ARGB(240, 255, 220, 90) } }) boxes.push_back(v);
+			}
+		}
+		g_origDrawUP(d, D3DPT_TRIANGLELIST, (UINT)boxes.size() / 3, boxes.data(), sizeof(RingVertex));
 		d->EndScene();
 	}
 	saved->Apply();
@@ -2264,6 +2679,15 @@ static HRESULT __stdcall DrawIndexedUPHook(IDirect3DDevice9* d, D3DPRIMITIVETYPE
 	return g_origDrawIndexedUP(d, type, minIndex, vertices, count, indices, format, data, stride);
 }
 
+// The figure on the full Fallout 1 interface's item page stands on black outdoors too: the picture is wiped with the
+// sky's colour before the world is drawn.
+typedef HRESULT (__stdcall* Clear_t)(IDirect3DDevice9*, DWORD, const D3DRECT*, DWORD, D3DCOLOR, float, DWORD);
+static Clear_t g_origClear = nullptr;
+static HRESULT __stdcall ClearHook(IDirect3DDevice9* d, DWORD count, const D3DRECT* rects, DWORD flags, D3DCOLOR colour, float z, DWORD stencil)
+{
+	return g_origClear(d, count, rects, flags, FigureShown() && colour != 0xFFFFFFFF ? colour & 0xFF000000 : colour, z, stencil);	// white: a shadow's
+}
+
 // Called from Tick until the renderer exists. patch = false only logs what it found.
 static bool InstallRendererHook(bool patch)
 {
@@ -2292,6 +2716,8 @@ static bool InstallRendererHook(bool patch)
 		g_origSetRenderTarget = (SetRenderTarget_t)draw[37];
 		SafeWrite32((UInt32)&draw[34], (UInt32)StretchRectHook);
 		SafeWrite32((UInt32)&draw[37], (UInt32)SetRenderTargetHook);
+		g_origClear = (Clear_t)draw[43];
+		SafeWrite32((UInt32)&draw[43], (UInt32)ClearHook);
 		g_origPresent = (Present_t)draw[17];
 		SafeWrite32((UInt32)&draw[17], (UInt32)PresentHook);
 		g_origSetVertexShader = (SetVertexShader_t)draw[92];
@@ -2322,8 +2748,8 @@ static void __fastcall MuzzleAimHook(TESObjectREFR* projectile)
 	float dx = g_shotAim[0] - projectile->posX, dy = g_shotAim[1] - projectile->posY, dz = g_shotAim[2] - projectile->posZ;
 	static int shown = 0;
 	if (shown++ < 12) Log("    muzzle (%.0f %.0f %.0f), to the aim point %.0f across %.0f up", projectile->posX, projectile->posY, projectile->posZ, sqrtf(dx * dx + dy * dy), dz);
-	float lift;
-	projectile->rotZ = atan2f(dx, dy) + CombatShotDeflection(&lift);	// a rolled miss goes wide, and up close over the target
+	float lift = 0, aside = g_actionMode ? 0 : CombatShotDeflection(&lift);	// a rolled miss goes wide, and up close over the target; action mode rolls nothing
+	projectile->rotZ = atan2f(dx, dy) + aside;
 	projectile->rotX = -atan2f(dz, sqrtf(dx * dx + dy * dy)) - lift;	// positive pitch looks down
 	// The visible bullet's node, built the way 0x007CA1C0 builds it: 0x00823930 makes a rotation
 	// matrix from (z, x, y) angles (thiscall, matrix in ECX), copied to the node's local rotation.
@@ -2339,40 +2765,52 @@ static void* __cdecl CreateProjectileHook(UInt32 form, UInt32 shooter, UInt32 a2
 	float heading, float pitch, UInt32 a9, UInt32 a10, UInt32 a11, UInt32 a12, UInt32 a13, UInt32 a14, UInt32 a15)
 {
 	static int logged = 0;
-	bool mine = g_iso && g_playerTarget && shooter == (UInt32)PlayerCharacter::GetSingleton();
+	bool me = g_iso && shooter == (UInt32)PlayerCharacter::GetSingleton();
+	TESObjectREFR* const target = TacShooter() ? TacShotAt() : g_playerTarget;
+	bool mine = target && (me || (shooter && shooter == (UInt32)TacShooter()));	// the player's, or in a tactics fight whoever's attack it is
+	bool level = me && !mine && g_actionMode;	// action mode with nobody locked: along the pointer's line
 	static TESObjectREFR* loggedFor = nullptr;	// the shot log starts again for each new target
-	if (mine && g_playerTarget != loggedFor) { loggedFor = g_playerTarget; logged = 0; }
+	if (mine && target != loggedFor) { loggedFor = target; logged = 0; }
 	if (mine)
 	{
-		g_shotAim[0] = g_playerTarget->posX;
-		g_shotAim[1] = g_playerTarget->posY;
-		g_shotAim[2] = g_playerTarget->posZ + kTargetHeight;
+		g_shotAim[0] = target->posX;
+		g_shotAim[1] = target->posY;
+		g_shotAim[2] = target->posZ + kTargetHeight;
 		// A big body is aimed at higher: at the height of its bounding sphere's centre (scene node +0x20)
 		// when that is above a person's chest. Chest height is knee height for a Behemoth, and whole
 		// bursts went between its legs (2026-11-23). Never lower than the chest: for people the sphere's
 		// centre is about 58 up, and shots at that height stopped in the crates and shelves beside the
 		// target (0 hits in 11 in the Super-Duper Mart). Only the height is taken: at arm's length the
 		// centre itself can lie almost on the muzzle, and a direction taken from that is noise.
-		UInt8* targetNode = SceneNode(g_playerTarget);
+		UInt8* targetNode = SceneNode(target);
 		float* body = targetNode ? *(float**)(targetNode + 0x20) : nullptr;
 		// A creature is aimed at its sphere's centre whatever the height: a radroach lies under 40 high, and
 		// shots at chest height went over its back (5 on target, none hit, at Butch's mother, 2026-11-24).
-		bool creature = g_playerTarget->baseForm && g_playerTarget->baseForm->typeID == kForm_Creature;
+		bool creature = target->baseForm && target->baseForm->typeID == kForm_Creature;
 		if (body && (creature ? body[3] > 5 : body[3] > 20 && body[2] > g_shotAim[2])) g_shotAim[2] = body[2];
 		// A thing (CombatShootThing) at the middle of what is drawn: the Brain's jar stands on a pedestal.
-		bool thing = !creature && !(g_playerTarget->baseForm && g_playerTarget->baseForm->typeID == kForm_NPC);
+		bool thing = !creature && !(target->baseForm && target->baseForm->typeID == kForm_NPC);
 		if (body && thing) memcpy(g_shotAim, body, 12);
 		// And at its spine bone when it has one: a radroach's hit shape is a few units thick, and shots through
 		// the middle of its sphere from above passed it on the bed in Butch's quarters (2026-11-24).
 		UInt8* spine = creature ? FindBone(targetNode, "Bip01 Spine") : nullptr;
 		if (spine) memcpy(g_shotAim, spine + 0x8C, 12);
-		bool aimed = CombatAimPoint(g_shotAim);	// an aimed shot: at the body part's bone
+		bool aimed = me && CombatAimPoint(g_shotAim);	// an aimed shot: at the body part's bone
+		const float muzzle[3] = { x, y, z };
+		if (me) TacLob((void*)form, muzzle, g_shotAim);
 		if (logged < 12)
 		{
-			PlayerCharacter* me = PlayerCharacter::GetSingleton();
-			Log("  projectile: player's shot%s, aim point (%.0f %.0f %.0f), player (%.0f %.0f %.0f), target feet (%.0f %.0f %.0f) radius %.0f", aimed ? ", aimed at a bone" : "",
-				g_shotAim[0], g_shotAim[1], g_shotAim[2], me->posX, me->posY, me->posZ, g_playerTarget->posX, g_playerTarget->posY, g_playerTarget->posZ, body ? body[3] : 0);
+			TESObjectREFR* from = (TESObjectREFR*)shooter;
+			Log("  projectile: %s shot%s, aim point (%.0f %.0f %.0f), shooter (%.0f %.0f %.0f), target feet (%.0f %.0f %.0f) radius %.0f", me ? "player's" : "their", aimed ? ", aimed at a bone" : "",
+				g_shotAim[0], g_shotAim[1], g_shotAim[2], from->posX, from->posY, from->posZ, target->posX, target->posY, target->posZ, body ? body[3] : 0);
 		}
+	}
+	else if (level)
+	{
+		// The line ActionStance last set; one fired long after (a slow weapon, or by another way) goes level the way the player faces.
+		PlayerCharacter* p = PlayerCharacter::GetSingleton();
+		float ahead[3] = { p->posX + sinf(p->rotZ) * 5000, p->posY + cosf(p->rotZ) * 5000, p->posZ + kTargetHeight };
+		memcpy(g_shotAim, GetTickCount() - g_actionAimAt < 1500 ? g_actionAim : ahead, sizeof g_shotAim);
 	}
 	else if (g_iso)
 	{
@@ -2380,16 +2818,24 @@ static void* __cdecl CreateProjectileHook(UInt32 form, UInt32 shooter, UInt32 a2
 		heading += CombatEnemyShot((TESObjectREFR*)shooter, &lift);	// enemies' shots are rolled too (Fallout 1's rules)
 		pitch -= lift;
 	}
-	g_steerShot = mine;
+	g_steerShot = mine || level;
+	if (me && g_actionMode) ++g_actionShots;
 	// A round the roll calls a hit, at a person or creature, goes the way V.A.T.S. sends its hits: arg 10 the
 	// target, arg 11 "always hit" (as Fire, 0x004BE1A0, passes them), so the first thing its ray meets counts
 	// as the target. Rounds the roll called hits did no harm when the muzzle's line, lower and beside the
 	// chest line the aim check tests, met a ledge's edge first (an alien above the Weapons Lab, 2026-11-26).
-	TESObjectREFR* target = g_playerTarget;
-	if (mine && target && target->baseForm && (target->baseForm->typeID == kForm_NPC || target->baseForm->typeID == kForm_Creature) && CombatShotOnTarget())
+	if (mine && target->baseForm && (target->baseForm->typeID == kForm_NPC || target->baseForm->typeID == kForm_Creature) && !g_actionMode && CombatShotOnTarget())
 	{
 		a10 = (UInt32)target;
 		a11 = 1;
+	}
+	if (mine && !me)
+	{
+		// The muzzle step (MuzzleAimHook) is the player's only: another's round is turned, and counted, here.
+		float dx = g_shotAim[0] - x, dy = g_shotAim[1] - y, dz = g_shotAim[2] - z, lift = 0;
+		heading = atan2f(dx, dy) + CombatShotDeflection(&lift);
+		if (*(float*)(form + 0x64) > 0) pitch -= lift;	// the projectile's gravity: a grenade keeps the arc the game threw it in
+		else pitch = -atan2f(dz, sqrtf(dx * dx + dy * dy)) - lift;
 	}
 	void* projectile = ((CreateProjectile_t)G(0x007C9D80, 0x009BCA60))(form, shooter, a2, a3, x, y, z, heading, pitch, a9, a10, a11, a12, a13, a14, a15);
 	g_steerShot = false;
@@ -2539,11 +2985,6 @@ static void TrackTick()
 	Log("  track: %s| player hp %.0f at (%.0f %.0f)", line.c_str(), ActorValue(player, 16), player->posX, player->posY);
 	if (GetTickCount() >= g_trackUntil) g_trackUntil = 0;
 }
-
-// xNVSE's DisableControl also stops the plugin's own TapControl unless it is told to block only the player's
-// presses (mask 1), which is all FOSE's ever blocks: in New Vegas the Attack the plugin pressed never fired
-// (2026-12-18). Appended to every "DisableControl n".
-#define PLAYER_ONLY GN("", " 1")
 
 // The player's look reads the mouse (or the pad's stick), then tests whether looking is switched off and throws
 // the movement away if so: yes in the top-down view, where the mouse only points. The console's "DisableMouse"
@@ -2757,10 +3198,195 @@ static void LoadConfig(bool reload = false)
 	}
 	if (!reload) g_wantIso = g_config.enabled;	// Enabled is about loading a game
 	g_floatText = num("Interface", "FloatText", 1) != 0;
+	g_padOn = num("Controls", "Gamepad", 1) != 0;
+	char mode[16];
+	GetPrivateProfileStringA("Combat", "Mode", "Tactics", mode, sizeof(mode), path.c_str());
+	g_wantAction = _stricmp(mode, "Action") == 0;
+	g_wantTactics = _stricmp(mode, "Tactics") == 0;
 	CombatLoadRules(path.c_str());
 	Log("config: enabled %d, yaw %.0f pitch %.0f, outdoors %.0f/%.0f, indoors %.0f/%.0f cut %.0f, zoom %.2f..%.2f", g_config.enabled,
 		g_config.yaw, g_config.pitch, g_config.distance, g_config.width, g_config.interiorDistance,
 		g_config.interiorWidth, g_config.cutHeight, g_config.zoomMin, g_config.zoomMax);
+}
+
+// ---- the gamepad ------------------------------------------------------------------------------------
+// One Xbox pad (XInput), through the game's own import of XInputGetState (xinput1_3's ordinal 2, slot
+// 0x00D9B368; New Vegas 0x00FDF394), so the plugin imports no controller library of its own. The game itself is told there is no pad: it would walk and
+// turn the player with it its own way. The pad then works the mode's own controls. The left stick walks (in a
+// menu it moves the pointer). The right stick moves the pointer; in action mode it aims, the pointer on a ring
+// round the player. The buttons press mouse buttons and keys (PadTick's table). With the mode off (first
+// person) the left stick is W, A, S, D and the right one the mouse.
+// shortcut: fixed bindings, default keys, the first pad only; an ini table when asked for.
+struct PadState { DWORD packet; WORD buttons; BYTE lt, rt; SHORT lx, ly, rx, ry; };	// XINPUT_STATE
+static DWORD (WINAPI* g_padGet)(DWORD, PadState*) = nullptr;	// the real XInputGetState
+
+static DWORD WINAPI PadHidden(DWORD index, PadState* state)	// what the game is given
+{
+	if (!g_padOn) return ((DWORD (WINAPI*)(DWORD, PadState*))G(0x007F3746, 0x009F996E))(index, state);	// the game's own way, with whatever else hooks it
+	// Except, in Fallout 3, when it asks on word that a controller came or went (0x006F3E75, in its notification handler
+	// 0x006F3CC0): told "none" there, it stops the game to ask for the controller back (its flag +9, and a
+	// "Turn off 360 Controller" box; plugging the pad in froze the mode, 2026-12-19). There: one at rest.
+	if (_ReturnAddress() == (void*)G(0x006F3E7A, 0))	// New Vegas has no such call
+	{
+		memset(state, 0, sizeof *state);
+		return ERROR_SUCCESS;
+	}
+	return ERROR_DEVICE_NOT_CONNECTED;
+}
+
+// The game's calls of XInputGetState (five; New Vegas four), each a call of its jump through the import slot. The calls
+// are redirected, not the slot or that jump: Command Extender (a FOSE plugin many setups have) rewrites the
+// jump to its own function, which went round a hook in the slot, and the game saw the pad (2026-12-19).
+static void InstallPadHook()
+{
+	#ifdef GAME_NV
+	static const UInt32 calls[] = { 0x00709FFB, 0x0070C525, 0x007D4399, 0x00A2304C };
+#else
+	static const UInt32 calls[] = { 0x00627691, 0x00629B2C, 0x0067F9EA, 0x006F3E75, 0x00BE9007 };
+#endif
+	const UInt32 jump = G(0x007F3746, 0x009F996E);
+	UInt32 real = *(UInt32*)G(0x00D9B368, 0x00FDF394);
+	bool asExpected = real < 0x00400000 || real >= 0x01200000;	// inside the exe: not bound, not an import
+	for (UInt32 call : calls) asExpected = asExpected && *(UInt8*)call == 0xE8 && call + 5 + *(SInt32*)(call + 1) == jump;
+	if (!asExpected) { Log("gamepad hook NOT installed: unexpected code at the XInputGetState calls"); return; }
+	g_padGet = (DWORD (WINAPI*)(DWORD, PadState*))real;
+	for (UInt32 call : calls) WriteRelCall(call, (UInt32)PadHidden);
+}
+
+static void PadSend(int what, bool down)	// what: a scan code; 0x1000 + a Windows key code (the mode's own keys); -1, -2 the left and right mouse buttons
+{
+	INPUT in = {};
+	if (what < 0)
+	{
+		in.type = INPUT_MOUSE;
+		in.mi.dwFlags = what == -1 ? (down ? MOUSEEVENTF_LEFTDOWN : MOUSEEVENTF_LEFTUP) : (down ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_RIGHTUP);
+	}
+	else
+	{
+		in.type = INPUT_KEYBOARD;
+		if (what & 0x1000) in.ki.wVk = (WORD)(what & 0xFFF);
+		else { in.ki.wScan = (WORD)what; in.ki.dwFlags = KEYEVENTF_SCANCODE; }
+		if (!down) in.ki.dwFlags |= KEYEVENTF_KEYUP;
+	}
+	SendInput(1, &in, sizeof in);
+}
+
+static void PadTick()
+{
+	static DWORD nextTry = 0, last = 0, sent = 0;
+	static bool connected = false;
+	static float carry[2];	// the pointer's fractions of a pixel
+	DWORD now = GetTickCount();
+	float seconds = (std::min)(0.1f, (now - last) / 1000.0f);
+	last = now;
+	PadState s = {};
+	// Asking for a pad that is not there takes milliseconds: every two seconds is enough.
+	bool have = g_padOn && g_padGet && GetForegroundWindow() == g_hwnd && (connected || now >= nextTry) && g_padGet(0, &s) == 0;
+	if (!have && now >= nextTry) nextTry = now + 2000;
+	if (have != connected && (have || GetForegroundWindow() == g_hwnd)) Log("pad: %s", have ? "connected" : "gone");
+	connected = have;
+	auto stick = [](SHORT x, SHORT y, float* out)	// a round dead zone, then 0..1
+	{
+		float fx = x / 32767.0f, fy = y / 32767.0f, size = hypotf(fx, fy);
+		float scale = size < 0.24f ? 0 : (std::min)(1.0f, (size - 0.24f) / 0.7f) / size;
+		out[0] = fx * scale;
+		out[1] = fy * scale;
+	};
+	float left[2], right[2];
+	stick(s.lx, s.ly, left);
+	stick(s.rx, s.ry, right);
+	bool menu = MenuMode(), play = g_iso && !menu;
+	g_pad[0] = play ? left[0] : 0;
+	g_pad[1] = play ? left[1] : 0;
+	g_pad[2] = play ? right[0] : 0;
+	g_pad[3] = play ? right[1] : 0;
+
+	// Buttons, with the triggers and (in first person) the left stick's four ways as more bits.
+	DWORD buttons = s.buttons | (s.lt > 60 ? 0x400 : 0) | (s.rt > 60 ? 0x800 : 0);
+	if (!g_iso && !menu)
+		buttons |= (left[1] > 0.4f ? 0x10000 : 0) | (left[1] < -0.4f ? 0x20000 : 0) | (left[0] < -0.4f ? 0x40000 : 0) | (left[0] > 0.4f ? 0x80000 : 0);
+	g_padTrigger = (buttons & 0x800) != 0;
+	const struct { DWORD button; int send; } map[] = {
+		{ 0x1000, -1 },		// A: the left mouse button (action mode in play: use the nearest thing, below)
+		{ 0x0800, -2 },		// right trigger: the right mouse button; action mode's fire
+		{ 0x2000, 0x0F },	// B: Tab, the Pip-Boy, and out of most menus
+		{ 0x4000, 0x13 },	// X: R, reload; held, the weapon away or out
+		{ 0x8000, 0x39 },	// Y: Space, ends the turn
+		{ 0x0010, 0x01 },	// Start: Esc
+		{ 0x0040, 0x1D },	// left stick pressed: Ctrl, sneak
+		{ 0x0080, 0x1000 | g_config.keyFirstPerson },	// right stick pressed: first person and back
+		{ 0x0100, 0x1000 | g_config.keyLeft }, { 0x0200, 0x1000 | g_config.keyRight },	// shoulders: turn the camera (on a Pip-Boy page: the next one, below)
+		{ 0x0001, 0x1000 | g_config.keyZoomIn }, { 0x0002, 0x1000 | g_config.keyZoomOut },	// pad up and down: zoom
+		{ 0x0400, 0x1000 | g_config.keyHighlight },	// left trigger: show what can be used
+		{ 0x10000, 0x11 }, { 0x20000, 0x1F }, { 0x40000, 0x1E }, { 0x80000, 0x20 },	// first person: W, S, A, D
+	};
+	bool useNearest = g_actionMode && play;
+	for (const auto& m : map)
+	{
+		bool want = (buttons & m.button) != 0, is = (sent & m.button) != 0;
+		if (want == is) continue;
+		sent ^= m.button;
+		if (m.send == -1 && useNearest && !is) g_padUse = true;	// its release goes out as a button up, which does nothing
+		else if ((m.button & 0x300) && want && menu && HudPageStep(m.button == 0x200 ? 1 : -1)) {}	// (as is this one's)
+		else PadSend(m.send, want);
+	}
+	if (!have) return;
+	// In a menu the pad's up and down turn the mouse wheel: the list under the pointer scrolls.
+	static DWORD wheelAt = 0;
+	if (menu && (buttons & 3) && now - wheelAt > 120)
+	{
+		wheelAt = now;
+		INPUT in = {};
+		in.type = INPUT_MOUSE;
+		in.mi.dwFlags = MOUSEEVENTF_WHEEL;
+		in.mi.mouseData = (buttons & 1) ? WHEEL_DELTA : (DWORD)-WHEEL_DELTA;
+		SendInput(1, &in, sizeof in);
+	}
+
+	// The pointer.
+	POINT at;
+	RECT client;
+	if (!GetCursorPos(&at) || !GetClientRect(g_hwnd, &client)) return;
+	float x = right[0], y = right[1];
+	if (menu && x == 0 && y == 0) { x = left[0]; y = left[1]; }
+	if (x == 0 && y == 0) return;
+	float size = hypotf(x, y);
+	auto mouse = [](int dx, int dy)
+	{
+		INPUT in = {};
+		in.type = INPUT_MOUSE;
+		in.mi.dwFlags = MOUSEEVENTF_MOVE;
+		in.mi.dx = dx;
+		in.mi.dy = dy;
+		SendInput(1, &in, sizeof in);
+	};
+	if (!g_iso && !menu) mouse((int)(x * 900 * seconds), (int)(-y * 600 * seconds));	// first person: the stick is the mouse
+	else if (g_actionMode && play)
+	{
+		// Action mode: the pointer stands the way the stick leans, nearer or farther with how far it leans.
+		PlayerCharacter* player = PlayerCharacter::GetSingleton();
+		float chest[3] = { player->posX, player->posY, player->posZ };
+		POINT centre;
+		if (!WorldToScreen(chest, &centre) || !ClientToScreen(g_hwnd, &centre)) return;
+		float reach = (0.12f + 0.25f * size) * client.bottom / size;
+		SetCursorPos(centre.x + (int)(x * reach), centre.y - (int)(y * reach));
+	}
+	else
+	{
+		// Elsewhere it moves like a mouse: slowly for a small lean, across the window in a second for a full one.
+		// Most menus have the game's own pointer, which goes by the mouse's movement and not by where Windows has its
+		// pointer: looting, trade, repair and the pause menu could not be used with the pad (2026-12-22).
+		bool gamePointer = menu && !g_pointerMenu;
+		// That one goes about four times as far for twice the movement, hence the root: the same speeds for the hand.
+		float speed = (gamePointer ? 500.0f * sqrtf((0.25f + size) / size) : client.bottom * (0.25f + size)) * seconds;
+		carry[0] += x * speed;
+		carry[1] -= y * speed;
+		int dx = (int)carry[0], dy = (int)carry[1];
+		carry[0] -= dx;
+		carry[1] -= dy;
+		if ((dx || dy) && gamePointer) mouse(dx, dy);
+		else if (dx || dy) SetCursorPos(at.x + dx, at.y + dy);
+	}
 }
 
 static void NudgeZoom(float notches)
@@ -3240,6 +3866,8 @@ static void DebugCommand(const char* command)
 		InstallRendererHook(false);
 	else if (!strcmp(command, "combat off") || !strcmp(command, "combat on"))
 		g_combatEnabled = command[8] == 'n';	// probes that script the actors by hand switch the turn system off
+	else if (!strncmp(command, "tac ", 4))
+		TacDebug(command + 4);
 	else if (!strcmp(command, "look on") || !strcmp(command, "look off"))
 		ApplyLook(command[5] == 'o' && command[6] == 'n');
 	else if (sscanf(command, "iso %f %f %f %f %f", &g_isoYaw, &g_isoPitch, &g_isoDistance, &g_isoOrthoWidth, &g_isoCutHeight) >= 3)
@@ -3298,6 +3926,12 @@ static void DebugCommand(const char* command)
 			Log("  thing %08lX %s type %02X at (%.0f %.0f %.0f)%s", thing->refID, ExploreLabel(thing).c_str(), thing->baseForm->typeID, thing->posX, thing->posY, thing->posZ,
 				thing->extraDataList.GetByType(kExtraData_Teleport) ? " (leads elsewhere)" : "");
 	}
+	else if (!strncmp(command, "tiles ", 6))
+	{
+		char* name;
+		UInt32 type = strtoul(command + 6, &name, 16);
+		MenuDumpTile(type, *name ? name + 1 : name);
+	}
 	else if (!strcmp(command, "hudtree"))
 		HudDumpTree();
 	else if (!strcmp(command, "cursor"))	// where the game holds its own pointer: the drawn node (menu units from the middle) and the tested point (pixels)
@@ -3305,6 +3939,8 @@ static void DebugCommand(const char* command)
 		UInt8* manager = *(UInt8**)G(0x01075B24, 0x011D8A80);
 		UInt8* tile = manager ? *(UInt8**)(manager + 0x28) : nullptr;
 		UInt8* node = tile ? *(UInt8**)(tile + 0x2C) : nullptr;
+		Tile* over = manager ? *(Tile**)(manager + 0xCC) : nullptr;
+		if (over) Log("  cursor: over %s", over->name.m_data);
 		if (node) Log("  cursor: node (%.1f %.1f %.1f), manager units (%.1f %.1f), tested pixel (%.1f %.1f) of %d x %d", *(float*)(node + 0x58), *(float*)(node + 0x5C), *(float*)(node + 0x60),
 			*(float*)(manager + 0x2C), *(float*)(manager + 0x34), *(float*)(manager + 0x38), *(float*)(manager + 0x40), *(int*)G(0x00F4CC4C, 0x0118947C), *(int*)G(0x00F4CC50, 0x01189480));
 	}
@@ -3905,6 +4541,8 @@ static void DebugCommand(const char* command)
 			RunConsoleLine(line, a);
 			++ran;
 		}
+		TESForm* far_ = refID && !ran ? LookupFormByID(refID) : nullptr;	// anywhere else in the world, disabled ones too
+		if (far_ && far_->typeID >= 0x3A && far_->typeID <= 0x3C) { RunConsoleLine(line, far_); ++ran; }	// REFR, ACHR, ACRE
 		Log("  ran '%s' on %d actor(s)", line, ran);
 	}
 	else if (sscanf(command, "watchroom %d", &seconds) == 1 && player)
@@ -4111,6 +4749,35 @@ struct HeldSetting
 	}
 };
 
+// A load: every actor and object pointer is stale, and the cell is set up afresh after it.
+static void ForgetWorld()
+{
+	CombatReset();
+	ExploreReset();
+	MinimapReset();
+	OutlineReset();
+	g_lookOn = false;
+	RestoreCellLight();
+	ClearGoal();
+	g_setupCell = nullptr;
+}
+
+// The game's own loader. A quick load inside the same cell never shows the Loading menu to Tick, and the old
+// fight went on against people who were gone; every load, whatever asked for it, comes through this one call.
+static bool __fastcall LoadGameHook(void* saves, void*, void* file, UInt32 ignoreMissing)
+{
+	Log("a save is loaded");
+	ForgetWorld();
+	return ((bool (__thiscall*)(void*, void*, UInt32))G(0x006D08A0, 0x00847DF0))(saves, file, ignoreMissing);
+}
+
+static void InstallLoadHook()
+{
+	const UInt32 call = G(0x006D5811, 0x00850846);
+	if (*(UInt8*)call == 0xE8 && call + 5 + *(SInt32*)(call + 1) == G(0x006D08A0, 0x00847DF0)) WriteRelCall(call, (UInt32)LoadGameHook);
+	else Log("load hook NOT installed: unexpected code at %08X", call);
+}
+
 static void Tick()
 {
 	if (!g_mainThread) { g_mainThread = GetCurrentThreadId(); CloseHandle(CreateThread(nullptr, 0, Watchdog, nullptr, 0, nullptr)); }
@@ -4128,18 +4795,7 @@ static void Tick()
 		{
 			Log("menu %lX %s", watched[i], now ? "shown" : "hidden");
 			if (now && watched[i] == kMenuType_Message) g_messageShownAt = GetTickCount();
-			if (now && watched[i] == kMenuType_Loading)
-			{
-				// A load: every actor and object pointer is stale, and the cell is set up afresh after it.
-				CombatReset();
-				ExploreReset();
-				MinimapReset();
-				OutlineReset();
-				g_lookOn = false;
-				RestoreCellLight();
-				ClearGoal();
-				g_setupCell = nullptr;
-			}
+			if (now && watched[i] == kMenuType_Loading) ForgetWorld();
 		}
 		was[i] = now;
 	}
@@ -4159,7 +4815,7 @@ static void Tick()
 	// page until Tab (Germantown police station, Canterbury Commons, 2026-12-03).
 	// The same for "how many?" (dropping a stack, right button): drawn nowhere while the setting is off.
 	// And for the help the game shows the first time a page is opened: unseen, it kept Tab from closing the Pip-Boy (2026-12-21).
-	g_flatPipboy = g_iso && page && !MenuVisible(kMenuType_Message) && !MenuVisible(kMenuType_Start) && !MenuVisible(kMenuType_Quantity) && !MenuVisible(kMenuType_Tutorial);
+	g_flatPipboy = (g_iso || Fo1()) && page && !MenuVisible(kMenuType_Message) && !MenuVisible(kMenuType_Start) && !MenuVisible(kMenuType_Quantity) && !MenuVisible(kMenuType_Tutorial);
 	// A message box by itself (the add-ons' notices on leaving Vault 101, 2026-11-23) follows the pointer
 	// too, so that the arrow does not jump to wherever the game's own cursor last was; the game draws its
 	// cursor there, so the Windows one is not shown on top of it (g_gameCursorShown).
@@ -4239,7 +4895,26 @@ static void Tick()
 	}
 	TrackTick();
 	NpcLogTick();
+	PadTick();
 	ModeTick();
+	static bool tacticsAsked = false;
+	if (g_wantTactics != tacticsAsked && CombatWalkBudget() < 0)
+	{
+		tacticsAsked = g_wantTactics;
+		bool had = CombatTactics(g_wantTactics);
+		Log("mode: tactics %s", g_tactics ? "on" : had ? "off" : "not to be had here");
+	}
+	if (g_actionMode != g_wantAction && CombatWalkBudget() < 0)	// not in the middle of a turn fight: everyone held would stay held
+	{
+		g_actionMode = g_wantAction;
+		g_combatEnabled = !g_actionMode;
+		Log("mode: fights %s", g_actionMode ? "in real time (action)" : "in turns");
+	}
+	// Action mode: no hit blur. The game smears the whole screen each time the player is hit, which in a real-time
+	// fight seen from above is most of the time (user, 2026-12-19; 4 frames in 8 blurred with two raiders close,
+	// none with it off). The player's own setting comes back with the turns, or with the mode off.
+	static HeldSetting blur("bDoRadialBlur:Imagespace", 0);
+	blur.Hold(g_iso && g_actionMode);
 	// After two minutes without a key the game sends its camera round the character. From above nothing shows it, but
 	// no Pip-Boy page opens until the player moves: the bar's INV, CHA, MAP and PIP were dead (2026-12-22).
 	static HeldSetting idleCamera("bDisableAutoVanityMode:General", 1);
@@ -4292,7 +4967,7 @@ static void Tick()
 	bool blockAttack = !MenuMode();
 	if (g_iso && blockAttack != g_attackBlocked) RunConsoleLine(blockAttack ? "DisableControl 4" PLAYER_ONLY : "EnableControl 4");
 	g_attackBlocked = blockAttack;
-	bool wantCursor = g_iso && g_isoOrthoWidth > 0 && (!MenuMode() || (g_pointerMenu && !g_gameCursorShown));	// other menus draw their own cursor
+	bool wantCursor = (g_iso && g_isoOrthoWidth > 0 && (!MenuMode() || (g_pointerMenu && !g_gameCursorShown))) || (g_flatPipboy && !g_iso);	// other menus draw their own cursor
 	CURSORINFO info = { sizeof(info) };
 	bool showing = GetCursorInfo(&info) && (info.flags & CURSOR_SHOWING);
 	if (wantCursor && !showing)
@@ -4332,6 +5007,23 @@ static void Tick()
 		g_forwardHeld = g_wantForward;
 		RunConsoleLine(g_forwardHeld ? "HoldKey 17" : "ReleaseKey 17");
 	}
+	// Action mode's stance moves by Forward, Backward and the strafes, each as wanted. DisableControl shuts
+	// out a held key too (2026-12-19: no HoldKey, TapKey or TapControl moved the player with the control off),
+	// so one that is wanted is switched on and its key held (S, A, D; W above), and one that is not is switched
+	// off: the key the player really has down means a screen direction, and must not count as a move of its own.
+	// Outside the stance: Forward on, the others off, as IsoSetup leaves them.
+	static int controlsOn = 1, keysHeld = 0;	// bit n = control n
+	int wantOn = !g_iso ? controlsOn | 1 : g_actionStance ? (g_wantForward ? 1 : 0) | g_wantStrafe << 1 : g_tactics && CombatWalkBudget() >= 0 && !g_wantForward ? 0 : 1;	// a tactics fight: W moves the view
+	int wantHeld = g_iso ? g_wantStrafe << 1 : 0;
+	static const int scan[] = { 17, 31, 30, 32 };
+	for (int n = 0; n < 4; ++n)
+	{
+		char line[24];
+		if (((wantOn ^ controlsOn) >> n) & 1) { sprintf(line, (wantOn >> n) & 1 ? "EnableControl %d" : "DisableControl %d" PLAYER_ONLY, n); RunConsoleLine(line); }
+		if (((wantHeld ^ keysHeld) >> n) & 1) { sprintf(line, "%sKey %d", (wantHeld >> n) & 1 ? "Hold" : "Release", scan[n]); RunConsoleLine(line); }
+	}
+	controlsOn = g_iso ? wantOn : 1;	// the mode off: IsoOff gave the others back, and IsoSetup takes them again
+	keysHeld = wantHeld;
 	AutoexecTick();
 }
 
@@ -4521,8 +5213,11 @@ __declspec(dllexport) bool SE_PLUGIN(Load)(const SE_INTERFACE* se)
 
 	AddVectoredExceptionHandler(1, CrashLogger);
 	ApplySkin(g_gameDir);
+	Fo1Install();
 	InstallCameraHook();
 	InstallProjectileHook();
+	InstallLoadHook();
+	InstallPadHook();
 	g_commands = (GN(FOSECommandTableInterface, NVSECommandTableInterface)*)se->QueryInterface(kInterface_CommandTable);
 #ifdef ISO_TEST_NO_COMMAND_TABLE
 	g_commands = nullptr;	// test build only: as an older FOSE

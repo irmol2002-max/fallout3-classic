@@ -18,6 +18,9 @@ static const float kWindowTop = 40, kWindowBottom = 560;
 // Fallout 1's heads look straight at the player: the camera is where the player's eyes would be, on
 // the line from the character's face to the player, at the face's height (the character turns its
 // head to the player, so it looks into the camera). A long lens, as in a portrait.
+// The full Fallout 1 interface has the face in its talking screen's picture tube instead (tools/fo1_menus.py's
+// dialog(), fo1_art.py's talk_top()): y 14 to 428, its middle 5 right of the screen's.
+static const float kTubeTop = 14, kTubeBottom = 428, kTubeAcross = 5;
 static const float kDistance = 140;		// camera to face, game units
 static const float kVisible = 21;		// game units of height shown in the window: the head (about 16) fills
 										// three quarters of it, the shoulders just show, as in Fallout 1
@@ -37,9 +40,6 @@ static const char* VoiceName(TESObjectREFR* actor)
 	const char* name = *(const char**)(voice + 0x1C);
 	return name && !IsBadStringPtrA(name, 64) ? name : nullptr;
 }
-
-static float Trait(Tile* tile, UInt32 id) { return ((float (__thiscall*)(Tile*, UInt32))G(0x00BECF40, 0x00A011B0))(tile, id); }
-static void SetNumber(Tile* tile, UInt32 id, float value) { CALL_MEMBER_FN(tile, SetFloatValue)(id, value, true); }
 
 // The pointer in interface units (960 high), or false.
 static bool Pointer(float* x, float* y)
@@ -104,6 +104,13 @@ static void ChoiceTick(Tile* branch)
 
 void TalkTick()
 {
+	// The Pip-Boy blurs the world behind its pages (image space modifier PipBackgroundFX, 00096389): taken off for
+	// the figure in the inventory, which has to be sharp.
+	static bool figureWas = false;
+	bool figure = FigureShown();
+	if (figure && !figureWas) RunConsoleLine("rimod 00096389");
+	if (figure) FigureTurn();
+	figureWas = figure;
 	static TESObjectREFR* partnerWas = nullptr;
 	// Who the conversation is with: +0x80 of the dialogue menu object (its update, 0x0063F060, turns
 	// the player's view to that actor every frame), from the start of the conversation to its end.
@@ -155,6 +162,15 @@ bool TalkActive() { return g_talkTo != nullptr; }
 // how far behind it things are still drawn (the far plane); beyond, black.
 struct Shot { float aim[3], from[2], distance, visible, top, bottom, across, clear, depth; };
 
+// Fallout 1's inventory showed the character standing and turning: with the full Fallout 1 interface the camera films
+// the player full length while the item page is open, going slowly round, framed in the page's middle screen
+// (tools/fo1_menus.py's inventory(): that screen is 226 high from y 70, its middle 91 left of the page's).
+static const float kFigureDistance = 220, kFigureVisible = 150, kFigureTurn = 0.5f;	// radians a second
+static const float kFigureTop = 70, kFigureBottom = 296, kFigureAcross = -91;
+
+// (The game holds first person while the Pip-Boy is up; main.cpp's ShowBodyInTalk draws the body anyway.)
+bool FigureShown() { return Fo1() && g_iso && !g_talkTo && MenuVisible(kMenuType_Inventory); }
+
 static bool CurrentShot(Shot* shot)
 {
 	PlayerCharacter* player = PlayerCharacter::GetSingleton();
@@ -163,6 +179,13 @@ static bool CurrentShot(Shot* shot)
 	// isometric view for a moment during a reply of Doc Mitchell's, New Vegas, 2026-12-18).
 	static TESObjectREFR* lastOf = nullptr;
 	static Shot last;
+	if (FigureShown())
+	{
+		float yaw = player->rotZ + GetTickCount() / 1000.0f * kFigureTurn;
+		*shot = { { player->posX, player->posY, player->posZ + 64 }, { sinf(yaw), cosf(yaw) },
+			kFigureDistance, kFigureVisible, kFigureTop, kFigureBottom, kFigureAcross, 60, 50 };	// on black, as in Fallout 1
+		return true;
+	}
 	if (!g_talkTo) { lastOf = nullptr; return false; }
 	UInt8* head = FindBone(SceneNode(g_talkTo), "Bip01 Head");
 	const float* bone = head ? (const float*)(head + 0x8C) : nullptr;
@@ -181,7 +204,7 @@ static bool CurrentShot(Shot* shot)
 	float facing[2] = { sinf(g_talkTo->rotZ), cosf(g_talkTo->rotZ) };
 	if (facing[0] * from[0] + facing[1] * from[1] < 0.5f) { from[0] = facing[0]; from[1] = facing[1]; }
 	*shot = { { bone[0], bone[1], bone[2] + kAimUp }, { from[0], from[1] },
-		kDistance, kVisible, kWindowTop, kWindowBottom, 0, 40, 20000 };
+		kDistance, kVisible, Fo1() ? kTubeTop : kWindowTop, Fo1() ? kTubeBottom : kWindowBottom, Fo1() ? kTubeAcross : 0, 40, 20000 };
 	last = *shot;
 	lastOf = g_talkTo;
 	return true;

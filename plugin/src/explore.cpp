@@ -405,7 +405,7 @@ void ExploreTick()
 		ExploreKeypadPlace(g_hover, place);
 		float dx = place[0] - player->posX, dy = place[1] - player->posY;
 		bool near_ = dx * dx + dy * dy < 250 * 250;
-		HudText(1, near_ ? "Keypad - type the code, then Enter" : "Keypad - click to walk up");
+		HudText(1, near_ ? Fo1() ? "Type the code, then Enter" : "Keypad - type the code, then Enter" : "Keypad - click to walk up");
 		// Each key of the keyboard on its press: the row of digits, the number pad, Enter.
 		static bool was[21];
 		for (int k = 0; k < 21; ++k)
@@ -427,7 +427,8 @@ void ExploreTick()
 		}
 		return;
 	}
-	HudText(1, g_hover ? (ExploreLabel(g_hover) + (ExploreTheft(g_hover) ? " - not yours: click twice to steal" : " - click to walk up and use")).c_str() : "");
+	bool theft = g_hover && ExploreTheft(g_hover);	// Fallout 1's bar has room for little more than the name (the click itself warns of theft)
+	HudText(1, g_hover ? (ExploreLabel(g_hover) + (Fo1() ? theft ? " (not yours)" : "" : theft ? " - not yours: click twice to steal" : " - click to walk up and use")).c_str() : "");
 }
 
 void ExploreReset()

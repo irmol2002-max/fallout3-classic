@@ -17,6 +17,7 @@
 struct Rgb { int r, g, b; };
 static Rgb HudColour()
 {
+	if (Fo1()) return { 60, 248, 0 };	// the full Fallout 1 interface's letters
 #ifdef GAME_NV
 	static Setting* setting = nullptr;
 	if (!setting) GetIniSetting("uHUDColor:Interface", &setting);
@@ -248,7 +249,8 @@ bool MinimapBuild(float width, float height, float yaw, std::vector<RingVertex>&
 	float px1 = (std::max)(1.0f, height / 720);	// a pixel at 720 lines
 	const Rgb hud = HudColour();
 	// The ground is the HUD colour, dark (Fallout 3's own pair kept as it was).
-	const Rgb ground = G(Rgb({ 20, 78, 44 }), Rgb({ (int)(hud.r * 0.3f), (int)(hud.g * 0.3f), (int)(hud.b * 0.3f) }));
+	const Rgb own = { (int)(hud.r * 0.3f), (int)(hud.g * 0.3f), (int)(hud.b * 0.3f) };
+	const Rgb ground = G(Fo1() ? own : Rgb({ 20, 78, 44 }), own);
 
 	rect(left, top, left + size, top + size, D3DCOLOR_ARGB(185, 0, 0, 0));
 
