@@ -5,7 +5,7 @@
 # people's packs (isometric_skins), no test autoexec.
 # -NV packs the New Vegas build, Fallout New Vegas Classic (tools\deploy.ps1 -NV first; it is also the Tale of Two
 # Wastelands build): dist\FalloutNewVegasClassic-<version>.zip and its add-ons, with the ini files renamed for it.
-param([string]$Version = "0.2.1", [switch]$NV)
+param([string]$Version = "0.2.2", [switch]$NV)
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
 $stage = Join-Path $root "dist\stage"

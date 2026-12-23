@@ -127,16 +127,29 @@ bool TacLob(void* projectile, const float* from, float* aim)
 	return true;
 }
 
+// Calls taken over: the hook's "Way" looks at the call (at[0]: the return address, then the arguments) and says where it
+// goes on, or gives the answer itself. Going on is a jump with stack and registers as the game left them: another
+// plugin's hook may have the call already (lStewieAl's Tweaks has 0x00949862 in New Vegas) and may read its caller's frame.
+static std::vector<std::pair<UInt32, UInt32>> g_tacWas;	// return address, and where that call went before
+static UInt64 TacWas(const UInt32* at, UInt32 own) { for (auto& w : g_tacWas) if (w.first == at[0]) return w.second; return own; }
+static UInt64 TacAnswer(UInt32 value) { return (UInt64)value << 32; }	// (eax 0: no way on; edx: the answer)
+#define TAC_HOOK(name, way, bytes) __declspec(naked) static void name() { __asm { \
+	__asm push ecx __asm lea eax, [esp + 4] __asm push eax __asm push ecx __asm call way __asm add esp, 8 __asm pop ecx \
+	__asm test eax, eax __asm jz mine __asm jmp eax __asm mine: __asm mov eax, edx __asm ret bytes } }
+
 // TESObjectWEAP::Fire asks an NPC's combat controller where to aim (0x00798B10: aim point, muzzle), and fires
 // nothing when that has nobody: held, it never has. In a strike the answer is the one struck at.
-static bool __fastcall TacAimHook(void* controller, void*, float* aim, const float* muzzle)
+static UInt64 __cdecl TacAimWay(void* controller, UInt32* at)
 {
+	float* aim = (float*)at[1];
+	const float* muzzle = (const float*)at[2];
 	TESObjectREFR* target = TacShooter() ? TacShotAt() : nullptr;
-	if (!target) return ((bool (__thiscall*)(void*, float*, const float*))kTacAim)(controller, aim, muzzle);
-	if (Weapon(TacShooter()) && TacLob(Weapon(TacShooter())->projectile, muzzle, aim)) return true;
+	if (!target) return TacWas(at, kTacAim);
+	if (Weapon(TacShooter()) && TacLob(Weapon(TacShooter())->projectile, muzzle, aim)) return TacAnswer(1);
 	aim[0] = target->posX; aim[1] = target->posY; aim[2] = target->posZ + 90;
-	return true;
+	return TacAnswer(1);
 }
+TAC_HOOK(TacAimHook, TacAimWay, 8)
 
 // ---- damage: only what was rolled ---------------------------------------------------------------------
 static struct TacAct
@@ -158,14 +171,11 @@ static bool TacBusy() { return g_act.kind != TacAct::None; }
 // it at +8 (a projectile, an explosion), the damage worked out at +0x14. In a fight only a rolled hit counts,
 // on the one it was rolled against: the damage is the game's own (skill, perks, armour, body part), whether
 // it lands is not. Explosions keep their own say.
-#ifdef GAME_NV	// one argument more: what a melee blow's effect is
-static void __fastcall TacHitHook(TESObjectREFR* target, void*, UInt8* hit, UInt32 melee)
-#else
-static void __fastcall TacHitHook(TESObjectREFR* target, void*, UInt8* hit)
-#endif
+static UInt64 __cdecl TacHitWay(TESObjectREFR* target, UInt32* at)
 {
 	if (TacFight())
 	{
+		UInt8* hit = (UInt8*)at[1];
 		TESObjectREFR* source = *(TESObjectREFR**)hit, *by = *(TESObjectREFR**)(hit + 8);
 		bool blast = by && by->baseForm && by->baseForm->typeID == 0x51;	// an explosion
 		if (blast) g_act.blown = true;
@@ -173,37 +183,41 @@ static void __fastcall TacHitHook(TESObjectREFR* target, void*, UInt8* hit)
 		{
 			bool due = g_act.kind == TacAct::Strike && source->refID == g_act.who && target->refID == g_act.target && g_act.landed < g_act.hits;
 			Log("tactics:   %08X's blow at %08X, %.1f damage: %s", source->refID, target->refID, *(float*)(hit + 0x14), due ? "counts" : "not rolled, dropped");
-			if (!due) return;
+			if (!due) return TacAnswer(0);
 			++g_act.landed;
 		}
 	}
-#ifdef GAME_NV
-	((void (__thiscall*)(TESObjectREFR*, UInt8*, UInt32))kTacHit)(target, hit, melee);
-#else
-	((void (__thiscall*)(TESObjectREFR*, UInt8*))kTacHit)(target, hit);
-#endif
+	return TacWas(at, kTacHit);
 }
+#ifdef GAME_NV	// one argument more: what a melee blow's effect is
+TAC_HOOK(TacHitHook, TacHitWay, 8)
+#else
+TAC_HOOK(TacHitHook, TacHitWay, 4)
+#endif
 
 // The game's input code asks for the Attack control (4: 0 held, 1 just pressed, 2 just let go). While the player's
 // burst is on, the answer is ours, whatever the mouse does and whether or not the window is in front.
-static int __fastcall TacInputHook(void* input, void*, int control, int state)
+static UInt64 __cdecl TacInputWay(void*, UInt32* at)
 {
+	int control = at[1], state = at[2];
 	if (control != 4 || g_act.kind != TacAct::Strike || !g_act.held || !g_act.automatic || g_act.who != Player()->refID)
-		return ((int (__thiscall*)(void*, int, int))kTacInput)(input, control, state);
-	return state == 0 || (state == 1 && AnimAction(Player()) == -1);
+		return TacWas(at, kTacInput);
+	return TacAnswer(state == 0 || (state == 1 && AnimAction(Player()) == -1));
 }
+TAC_HOOK(TacInputHook, TacInputWay, 8)
 
 // One whose own combat thinking stands still soon "loses" the target, and the combat group has such a one call out:
 // "Where did you go?", at arm's length. That talk (type 4: searching) is left out for the held; pain and taunts stay.
-static bool __fastcall TacTalkHook(void* manager, void*, TESObjectREFR* actor, TESObjectREFR* target, int type, int topic, int interrupt, void* controller)
+static UInt64 __cdecl TacTalkWay(void*, UInt32* at)	// (actor, target, type, topic, interrupt, controller)
 {
-	if (type == 4)
+	if (at[3] == 4)
 	{
 		TacGuard guard;
-		if (std::find(g_tacHeld.begin(), g_tacHeld.end(), actor) != g_tacHeld.end()) return false;
+		if (std::find(g_tacHeld.begin(), g_tacHeld.end(), (TESObjectREFR*)at[1]) != g_tacHeld.end()) return TacAnswer(0);
 	}
-	return ((bool (__thiscall*)(void*, TESObjectREFR*, TESObjectREFR*, int, int, int, void*))kTacTalk)(manager, actor, target, type, topic, interrupt, controller);
+	return TacWas(at, kTacTalk);
 }
+TAC_HOOK(TacTalkHook, TacTalkWay, 24)
 
 // Puts the hooks in, once, when the mode is first switched on. False when the exe is not as expected.
 static bool TacInstall()
@@ -229,8 +243,14 @@ static bool TacInstall()
 		{ G(0x00E14EA0, 0x010874DC), G(0x006FD620, 0x008A03A0), (UInt32)TacCombatHook },	// Creature's
 		{ G(0x00E1E778, 0x01092250), G(0x007E0D40, 0x009DC120), (UInt32)TacMoverHook },		// ActorMover's Update
 	};
-	for (auto& c : calls) for (UInt32 at : c.calls) if (*(UInt8*)at != 0xE8 || at + 5 + *(SInt32*)(at + 1) != c.to) { Log("tactics: the exe differs at %08X", at); return false; }
+	for (auto& c : calls) for (UInt32 at : c.calls) if (*(UInt8*)at != 0xE8) { Log("tactics: the exe differs at %08X", at); return false; }
 	for (auto& s : slots) if (*(UInt32*)s.at != s.to) { Log("tactics: the exe differs at %08X", s.at); return false; }
+	for (auto& c : calls) for (UInt32 at : c.calls)
+	{
+		UInt32 to = at + 5 + *(SInt32*)(at + 1);
+		g_tacWas.push_back({ at + 5, to });
+		if (to != c.to) Log("tactics: another plugin has the call at %08X; it goes on to that", at);
+	}
 	for (auto& c : calls) for (UInt32 at : c.calls) WriteRelCall(at, c.hook);
 	for (auto& s : slots) SafeWrite32(s.at, s.hook);
 	in = 1;
