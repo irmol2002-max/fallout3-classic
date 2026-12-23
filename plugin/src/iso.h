@@ -64,7 +64,8 @@ std::vector<TESObjectREFR*> ExploreUsable();	// every usable thing in the player
 const std::vector<TESObjectCELL*>& ExploreCells();	// the player's cell, and outdoors the eight around it
 bool HighlightKeyHeld();			// main.cpp: the "show everything usable" key is down
 void ExploreKeypadPlace(TESObjectREFR* key, float out[3]);	// where the key is drawn
-bool ExploreTheft(TESObjectREFR* ref);	// a loose item that is someone's: taking it is stealing
+bool ExploreOwned(TESObjectREFR* ref);	// a loose item or container that is someone's: taking it, or from it, is stealing
+bool ExploreTheft(TESObjectREFR* ref);	// such a loose item: a click would steal it
 bool ExploreKeypadKey(TESObjectREFR* ref);	// a keypad's key: clicked, it is only walked up to; the keyboard presses it
 void ExploreUse(TESObjectREFR* ref);	// activate it on the next tick
 void ExploreTick();

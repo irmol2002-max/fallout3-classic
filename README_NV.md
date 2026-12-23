@@ -1,9 +1,9 @@
 # Fallout New Vegas Isometric Mod
 
-Version 0.2.2, experimental, for New Vegas and for Tale of Two Wastelands.
+Version 0.2.3, experimental, for New Vegas and for Tale of Two Wastelands.
 Plays Fallout: New Vegas the way Fallout 1 and 2 played: a fixed top-down view at their own angle,
-turn-based fights with action points, and the game's own interface. It is the same mod as Fallout 3
-Classic, built for New Vegas.
+turn-based fights with action points, and the game's own interface. It is the same mod as the Fallout 3
+Isometric Mod, built for New Vegas.
 
 **What has been tried in New Vegas:** Goodsprings and the road out of it. The top-down camera indoors
 and out, walking by mouse (across cell borders, into and out of houses), the bottom bar, the minimap
@@ -15,6 +15,17 @@ tag skills, traits), crafting, Caravan, blackjack, roulette, a slot machine and 
 **Not tried yet:** a playthrough from the start, fights with companions, the Strip and the other big places,
 hardcore mode and the add-ons (Dead Money, Honest Hearts, Old World Blues, Lonesome Road). **Tale of Two Wastelands:** tried in Megaton and Springvale (camera,
 roof cut, bar, minimap); a new game from Vault 101 not tried yet. Keep a save from before you install it.
+
+## What's new in 0.2.3
+
+- The mod is called Fallout New Vegas Isometric Mod now, in the game as well.
+- **What belongs to someone else glows red** under the pointer and while Alt is held, containers included, so you
+  don't steal by accident (symesad's idea). The first click on such an item still only warns you.
+- Fixed: clicking to walk did nothing when another mod's script lets go of the Forward key, as a sprint
+  mod for Fallout 3 does.
+- When the mod frees you from a tight spot it now sets you on the floor itself, not where the game's path map says
+  the floor is.
+- Fixed: the zip of 0.2.1 and 0.2.2 could unpack wrongly on Linux and Steam Deck (backslashes in its folder names).
 
 ## What's new in 0.2.2
 
@@ -102,7 +113,7 @@ camera are archives of their own: install them after this one.
 
 ### Nothing happens in game (the normal camera, F8 does nothing)
 
-Then the plugin did not load. The game also says so in a message box ("Fallout New Vegas Classic is
+Then the plugin did not load. The game also says so in a message box ("Fallout New Vegas Isometric Mod is
 not running") a few seconds after a save loads. Check, in this order:
 
 1. The game was started with xNVSE (Steam's Play button starts it without, unless the 4GB patcher is
@@ -126,7 +137,7 @@ not running") a few seconds after a save loads. Check, in this order:
 
 ## Controls
 
-The same as in Fallout 3 Classic: left click to walk, use, talk and (in a fight) attack; right click
+The same as in the Fallout 3 Isometric Mod: left click to walk, use, talk and (in a fight) attack; right click
 twice on someone to attack; right click in a fight for an aimed shot; Space or END TURN ends your turn.
 Fights are turn-based on a grid of hexes: click a hex to walk there (blue: you can still attack, amber: only
 the walk; shields show cover), W A S D move the view. `Mode` in the ini plays them without the grid

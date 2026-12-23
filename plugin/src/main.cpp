@@ -647,20 +647,20 @@ static void FollowGoal(PlayerCharacter* player)
 		// hopped onto, as Fallout's hexes never knew such pockets. Only with floor all round it: the map runs up to
 		// the floor's edge by the Super-Duper Mart's inner door, and the player slid off and fell out of the world (2026-12-22).
 		bool hop = stalled > 3000 && distance < 120 && fabsf(p.z - player->posZ) < 80 && (CombatWalkBudget() < 0 || g_tactics);
-		for (int i = 0; hop && i < 4; ++i)
+		RayHit floor;	// last the way point's own: the map can run under the floor, and the hop set the player into it
+		for (int i = 0; hop && i < 5; ++i)
 		{
 			float x = p.x + (i == 0 ? 40 : i == 1 ? -40 : 0), y = p.y + (i == 2 ? 40 : i == 3 ? -40 : 0);
 			const float above[3] = { x, y, p.z + 60 }, below[3] = { x, y, p.z - 60 };
-			RayHit floor;
 			hop = RayCast(player->parentCell, above, below, &floor);
 		}
 		if (hop)
 		{
-			Log("walk: stuck %.0f from the next way point; a hop onto it at (%.0f %.0f %.0f)", distance, p.x, p.y, p.z);
+			Log("walk: stuck %.0f from the next way point; a hop onto it at (%.0f %.0f %.0f), the floor at %.0f", distance, p.x, p.y, p.z, floor.pos[2]);
 			char line[64];
 			sprintf_s(line, "player.SetPos x %.0f", p.x); RunConsoleLine(line);
 			sprintf_s(line, "player.SetPos y %.0f", p.y); RunConsoleLine(line);
-			sprintf_s(line, "player.SetPos z %.0f", p.z + 8); RunConsoleLine(line);
+			sprintf_s(line, "player.SetPos z %.0f", floor.pos[2] + 8); RunConsoleLine(line);
 			g_goal.lastProgress = now;
 			return;
 		}
@@ -1488,9 +1488,11 @@ void FigureTurn()
 	*(UInt8*)G(0x01075A0A, 0x011D890A) = 1;
 }
 
+static void KeepForward();
 static void __fastcall CameraNodeUpdateHook(UInt8* node, void*, void* updateData)
 {
 	g_cameraNode = node;
+	KeepForward();
 	ActionsFrame();
 	CombatFrame();
 	if (g_iso)
@@ -3102,6 +3104,24 @@ static bool g_attackBlocked = true;
 static bool g_attackOnRelease = false;	// Attack is given back once the left button is up (the 1ST click would fire)
 static bool g_firstOnRelease = false;	// first person is asked for once more when F is up
 static bool g_forwardHeld = false;
+// Every frame. Animated Sprinting (Nexus fallout3/27716) lets go of W in every script tick that finds Forward down,
+// and a walk stood still after five units (CheerfulOptimist, 2026-12-23). A tap counts at the next poll whatever is let
+// go of before it, so once the polled key is up for three frames while it should be held, W is tapped every frame too.
+static void KeepForward()
+{
+	static bool contested = false;
+	static int up = 0;
+	UInt8* input = *(UInt8**)G(0x011795C4, 0x011F35CC);
+	if (!g_forwardHeld || !input || GetForegroundWindow() != g_hwnd) { up = 0; return; }
+	if (!contested)
+	{
+		up = input[0x18F8 + 17] ? 0 : up + 1;	// OSInputGlobals +0x18F8: the keyboard as last polled
+		if (up < 3) return;
+		contested = true;
+		Log("walk: another mod lets go of the Forward key; it is pressed anew every frame");
+	}
+	RunConsoleLine("TapKey 17");
+}
 static void* g_setupCell = nullptr;	// the cell the camera and light are currently set up for
 // Interior lighting data we changed, with the original values. A cell has its own block (+0x44) and
 // may also point at a shared lighting template (+0xD8, same layout at template +0x18); which of the two
@@ -3811,7 +3831,7 @@ static void ModeTick()
 		g_wantIso = true;
 		Log("mode: the toggle key during the opening");
 		((bool (__cdecl*)(const char*, UInt32, const char*, const char*, float, bool))G(0x0061B850, 0x007052F0))(
-			GN("Fallout 3 Classic", "Fallout New Vegas Classic") ": the view comes on by itself when the opening is over.", 0, nullptr, nullptr, 5, false);
+			GN("Fallout 3 Isometric Mod", "Fallout New Vegas Isometric Mod") ": the view comes on by itself when the opening is over.", 0, nullptr, nullptr, 5, false);
 	}
 	else if (toggle && !toggleWas) { g_wantIso = !g_wantIso; g_fpNavMode = false; }
 	if (inGame && !g_introRunning && !MenuMode() && fp && !fpWas) IsoToggleFirstPerson(false);

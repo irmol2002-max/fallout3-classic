@@ -2,18 +2,18 @@
 // Keep the version in step with tools\package.ps1's.
 #include <winver.h>
 #ifdef GAME_NV
-#define MOD_NAME "Fallout New Vegas Classic"
-#define MOD_DESC "Fallout New Vegas Classic, xNVSE plugin for Fallout: New Vegas"
+#define MOD_NAME "Fallout New Vegas Isometric Mod"
+#define MOD_DESC "Fallout New Vegas Isometric Mod, xNVSE plugin for Fallout: New Vegas"
 #define MOD_FILE "isometric_nv.dll"
 #else
-#define MOD_NAME "Fallout 3 Classic"
-#define MOD_DESC "Fallout 3 Classic, FOSE plugin for Fallout 3"
+#define MOD_NAME "Fallout 3 Isometric Mod"
+#define MOD_DESC "Fallout 3 Isometric Mod, FOSE plugin for Fallout 3"
 #define MOD_FILE "isometric.dll"
 #endif
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 0,2,2,0
- PRODUCTVERSION 0,2,2,0
+ FILEVERSION 0,2,3,0
+ PRODUCTVERSION 0,2,3,0
  FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
  FILEFLAGS 0
  FILEOS VOS_NT_WINDOWS32
@@ -26,12 +26,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Arzachiel"
             VALUE "FileDescription", MOD_DESC
-            VALUE "FileVersion", "0.2.2"
+            VALUE "FileVersion", "0.2.3"
             VALUE "InternalName", "isometric"
             VALUE "LegalCopyright", "Copyright (c) 2026 Arzachiel. MIT License."
             VALUE "OriginalFilename", MOD_FILE
             VALUE "ProductName", MOD_NAME
-            VALUE "ProductVersion", "0.2.2"
+            VALUE "ProductVersion", "0.2.3"
             VALUE "Comments", "Source: https://github.com/irmol2002-max/fallout3-classic"
         END
     END

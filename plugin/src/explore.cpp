@@ -314,13 +314,12 @@ TESObjectREFR* ExploreHover(const float origin[3], const float dir[3], float max
 	return g_hover;
 }
 
-// Taking it would be stealing: a loose item that belongs to someone (the owner on the item, or else on
-// its cell: a person, or a faction the player is not in). The game shows this with a red prompt; the
-// mode took a cup off Three Dog's table on a stray click and he drew on the player (2026-11-24).
-bool ExploreTheft(TESObjectREFR* ref)
+// Taking it, or from it, would be stealing: a loose item or a container that belongs to someone (the owner on
+// the thing, or else on its cell: a person, or a faction the player is not in). The game shows this with a red prompt.
+bool ExploreOwned(TESObjectREFR* ref)
 {
 	PlayerCharacter* player = PlayerCharacter::GetSingleton();
-	if (!ref || !ref->baseForm || !player || PickRadius(ref->baseForm->typeID) != 65) return false;
+	if (!ref || !ref->baseForm || !player || (PickRadius(ref->baseForm->typeID) != 65 && ref->baseForm->typeID != kForm_Container)) return false;
 	ExtraOwnership* own = (ExtraOwnership*)ref->extraDataList.GetByType(kExtraData_Ownership);
 	if (!own && ref->parentCell) own = (ExtraOwnership*)ref->parentCell->extraDataList.GetByType(kExtraData_Ownership);
 	TESForm* owner = own ? own->owner : nullptr;
@@ -328,6 +327,10 @@ bool ExploreTheft(TESObjectREFR* ref)
 	if (owner->typeID == kForm_Faction) return Condition("GetInFaction", player, owner) == 0;
 	return owner != player->baseForm;
 }
+
+// A click on it would steal at once, so it is asked for twice: the mode took a cup off Three Dog's table on a
+// stray click and he drew on the player (2026-11-24). A container only opens.
+bool ExploreTheft(TESObjectREFR* ref) { return ExploreOwned(ref) && ref->baseForm->typeID != kForm_Container; }
 
 // A key of a keypad: a usable thing named with one digit, or "Enter". The purifier's keypad is eleven
 // such things at one position, their shapes 6 units apart: four pixels on the screen at the nearest
@@ -427,8 +430,8 @@ void ExploreTick()
 		}
 		return;
 	}
-	bool theft = g_hover && ExploreTheft(g_hover);	// Fallout 1's bar has room for little more than the name (the click itself warns of theft)
-	HudText(1, g_hover ? (ExploreLabel(g_hover) + (Fo1() ? theft ? " (not yours)" : "" : theft ? " - not yours: click twice to steal" : " - click to walk up and use")).c_str() : "");
+	bool owned = ExploreOwned(g_hover);	// Fallout 1's bar has room for little more than the name (the click itself warns of theft); before " - " the bar shortens it
+	HudText(1, g_hover ? (ExploreLabel(g_hover) + (Fo1() ? owned ? " - not yours" : "" : ExploreTheft(g_hover) ? " - not yours: click twice to steal" : owned ? " - not yours: taking is stealing" : " - click to walk up and use")).c_str() : "");
 }
 
 void ExploreReset()

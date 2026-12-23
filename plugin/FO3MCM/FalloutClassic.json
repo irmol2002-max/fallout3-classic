@@ -1,7 +1,7 @@
 {
   "version": 1,
   "id": "FalloutClassic.Settings",
-  "title": "Fallout 3 Classic",
+  "title": "Fallout 3 Isometric Mod",
   "requires": "FOSE/Plugins/isometric.dll",
   "application": "resume",
   "submenus": [

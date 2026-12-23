@@ -165,17 +165,19 @@ void OutlineTick()
 	std::map<UInt32, std::pair<TESObjectREFR*, int>> wanted;
 	bool closeUp = MenuVisible(kMenuType_Dialog) || MenuVisible(kMenuType_Inventory) || MenuVisible(kMenuType_RaceSex);	// the face editor too (Pinkerton's surgery)
 	auto isActor = [](TESObjectREFR* r) { return r->baseForm->typeID == kForm_NPC || r->baseForm->typeID == kForm_Creature; };
+	// Someone else's things in the red of the hostile (symesad's idea, 2026-12-23).
+	auto thingEdge = [&](TESObjectREFR* r) { return ExploreOwned(r) ? r == hovered ? kHostileHover : kHostileEdge : r == hovered ? kUseHover : kUseEdge; };
 	if (g_iso && !closeUp && !inCombat && !altHeld && hovered && hovered->baseForm)	// exploring: only what is under the pointer
-		wanted[hovered->refID] = { hovered, !isActor(hovered) || Condition("GetDead", hovered) != 0 ? kUseHover
+		wanted[hovered->refID] = { hovered, !isActor(hovered) || Condition("GetDead", hovered) != 0 ? thingEdge(hovered)
 			: Hostile(hovered, player) ? kHostileHover : kFriendHover };
 	if (g_iso && !closeUp && (inCombat || altHeld))	// no glow on a face or figure close up
 	{
 		if (altHeld)
 			for (TESObjectREFR* thing : ExploreUsable())
 				if (!isActor(thing) || Condition("GetDead", thing) != 0)
-					wanted[thing->refID] = { thing, thing == hovered ? kUseHover : kUseEdge };
+					wanted[thing->refID] = { thing, thingEdge(thing) };
 		if (hovered && (!isActor(hovered) || Condition("GetDead", hovered) != 0))
-			wanted[hovered->refID] = { hovered, kUseHover };
+			wanted[hovered->refID] = { hovered, thingEdge(hovered) };
 		for (TESObjectREFR* a : NearbyActors())
 			if (Condition("GetDead", a) == 0)
 				wanted[a->refID] = { a, (Hostile(a, player) || CombatEnemy(a) ? kHostileEdge : kFriendEdge) + (a == hovered ? kFriendHover - kFriendEdge : 0) };

@@ -1,11 +1,13 @@
-# Makes the release archive dist\Fallout3Classic-<version>.zip from what tools\deploy.ps1 built:
+# Makes the release archive dist\Fallout3IsometricMod-<version>.zip from what tools\deploy.ps1 built:
 # the plugin, its ini, the esp, the HUD file and the mod's own textures, laid out as the game's
 # Data folder, with the README. Nothing is uploaded. Run tools\deploy.ps1 first (it builds everything).
 # Refuses to pack anything that is not on the list below: no game files, no FOSE files, no other
 # people's packs (isometric_skins), no test autoexec.
-# -NV packs the New Vegas build, Fallout New Vegas Classic (tools\deploy.ps1 -NV first; it is also the Tale of Two
-# Wastelands build): dist\FalloutNewVegasClassic-<version>.zip and its add-ons, with the ini files renamed for it.
-param([string]$Version = "0.2.2", [switch]$NV)
+# -NV packs the New Vegas build, Fallout New Vegas Isometric Mod (tools\deploy.ps1 -NV first; it is also the Tale of Two
+# Wastelands build): dist\FalloutNewVegasIsometricMod-<version>.zip and its add-ons, with the ini files renamed for it.
+#requires -Version 7
+# (Windows PowerShell's Compress-Archive writes backslashes into the zip, which Linux cannot unpack: 0.2.1 and 0.2.2.)
+param([string]$Version = "0.2.3", [switch]$NV)
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
 $stage = Join-Path $root "dist\stage"
@@ -13,8 +15,8 @@ $stage = Join-Path $root "dist\stage"
 function Clear-Stage { foreach ($i in 1..10) { try { Remove-Item $stage -Recurse -Force; return } catch { Start-Sleep -Milliseconds 500 } }; throw "could not clear $stage" }
 Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
 $se = if ($NV) { "NVSE" } else { "FOSE" }
-$name = if ($NV) { "FalloutNewVegasClassic" } else { "Fallout3Classic" }
-$mod = if ($NV) { "Fallout New Vegas Classic" } else { "Fallout 3 Classic" }
+$name = if ($NV) { "FalloutNewVegasIsometricMod" } else { "Fallout3IsometricMod" }
+$mod = if ($NV) { "Fallout New Vegas Isometric Mod" } else { "Fallout 3 Isometric Mod" }
 # An ini from plugin\, as it is for Fallout 3, renamed for New Vegas (tools\nv_text.ps1).
 function Copy-Ini([string]$file, [string]$to) {
     if ($NV) { & (Join-Path $PSScriptRoot "nv_text.ps1") (Join-Path $root "plugin\$file") | Set-Content (Join-Path $to $file) -NoNewline -Encoding ascii }

@@ -1,6 +1,6 @@
 # Fallout 3 Isometric Mod
 
-Version 0.2.1, experimental. Plays Fallout 3 the way Fallout 1 and 2 played: a fixed top-down view at their own angle,
+Version 0.2.3, experimental. Plays Fallout 3 the way Fallout 1 and 2 played: a fixed top-down view at their own angle,
 turn-based fights with action points, and Fallout 3's own interface.
 
 **Project status:** I'm working on other projects too, but I keep patching this one as bugs are reported
@@ -12,6 +12,17 @@ and 13 major side quests. The opening (birth to the G.O.A.T.) and many remaining
 been played through end to end, and rough edges remain. If you run into tight clutter, awkward stairs,
 or elevated balcony switches, use the dedicated **1ST [F]** button on the HUD bar (or press **F**) to
 hop straight into First Person and right back. Keep a save from before you install it.
+
+## What's new in 0.2.3
+
+- The mod is called Fallout 3 Isometric Mod now, in the game as well.
+- **What belongs to someone else glows red** under the pointer and while Alt is held, containers included, so you
+  don't steal by accident (symesad's idea). The first click on such an item still only warns you.
+- Fixed: clicking to walk did nothing with the "Animated Sprinting" mod installed (CheerfulOptimist's
+  report). Both work together now.
+- When the mod frees you from a tight spot it now sets you on the floor itself, not where the game's path map says
+  the floor is.
+- Fixed: the zip of 0.2.1 could unpack wrongly on Linux and Steam Deck (backslashes in its folder names).
 
 ## What's new in 0.2.1
 
@@ -70,7 +81,7 @@ About the new Fallout 1 interface:
 - Fixed: with FOSE 1.2 the camera worked but fights stayed real time (an Epic player's report). The
   plugin now reads the game's own conditions itself when FOSE does not offer them.
 - Fixed: the bar's **1ST** button could fire a shot in first person when the click was held a moment.
-- Fixed: the mod could stay off ("Fallout 3 Classic is not running") with the plugin loaded, when another
+- Fixed: the mod could stay off ("Fallout 3 Isometric Mod is not running") with the plugin loaded, when another
   plugin opened a window of its own first: the mod now hooks the game's own window.
 - The install notes and the "not running" message now say how to start a game patched with the
   Anniversary Patcher: with `Fallout3.exe`, which loads FOSE by itself (`fose_loader.exe` then reports
@@ -83,7 +94,7 @@ About the new Fallout 1 interface:
   elsewhere). Under it, an MMO-style **quest tracker**: the quest, its objective and how far it is.
   **N** shows or hides both; `[Minimap]` in `isometric.ini` sets the range or turns either off.
 - **Settings in game** with the Mod Configuration Menu (Nexus Mods, Fallout 3, mod 27695, a separate
-  download): Esc > Mod Configuration Menu > Fallout 3 Classic has every setting, keys included. A change
+  download): Esc > Mod Configuration Menu > Fallout 3 Isometric Mod has every setting, keys included. A change
   to `isometric.ini` now takes effect while you play, whether made there or by hand.
 - The keys are now in `[Hotkeys]` as scan codes, the numbers FOSE and the Mod Configuration Menu use. An
   older `isometric.ini` with `[Keys]` still works.
@@ -257,7 +268,7 @@ independent: take either, both or neither.
 
 ### Nothing happens in game (the normal camera, F8 does nothing)
 
-Then the plugin did not load. Since 0.1.3 the game also says so in a message box ("Fallout 3 Classic
+Then the plugin did not load. Since 0.1.3 the game also says so in a message box ("Fallout 3 Isometric Mod
 is not running") a few seconds after a save loads. Check, in this order:
 
 1. The game was started with FOSE: after the Anniversary Patcher that is `Fallout3.exe` itself (not
@@ -338,7 +349,7 @@ number of the fight rules. Each line is explained in the file. A change saved wh
 takes effect within a second (`ClassicMusic` waits for the next start).
 
 **In game, with the Mod Configuration Menu.** With "Mod Configuration Menu" by simplycantsleep (Nexus
-Mods, Fallout 3, mod 27695) installed, Esc > Mod Configuration Menu > Fallout 3 Classic changes all of
+Mods, Fallout 3, mod 27695) installed, Esc > Mod Configuration Menu > Fallout 3 Isometric Mod changes all of
 these, keys included: pick a line, press Enter and then the new key. The page is
 `Data\FO3MCM\Mods\FalloutClassic.json` in this archive; without that mod it does nothing.
 
