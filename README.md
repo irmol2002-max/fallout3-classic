@@ -1,4 +1,4 @@
-# Fallout 3 Classic
+# Fallout 3 Classic Isometric Mod
 
 Version 0.2.1, experimental. Plays Fallout 3 the way Fallout 1 and 2 played: a fixed top-down view at their own angle,
 turn-based fights with action points, and Fallout 3's own interface.
