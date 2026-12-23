@@ -1012,14 +1012,14 @@ bool CombatAimPoint(float out[3])
 
 static float g_hoverPoint[2] = { 0, 0 };	// the ground under the pointer
 
-void CombatHover(const float hit[3])
+void CombatHover(const float hit[3], const float hex[3])
 {
 	TESObjectREFR* now = g_turns.Active() && g_turns.Current()->team == 0 ? EnemyAt(hit) : nullptr;
 	if (now != g_pointedAt) Log("combat: pointing at %08X (ground point %.0f %.0f)", now ? now->refID : 0, hit[0], hit[1]);
 	g_pointedAt = now;
 	g_hoverPoint[0] = hit[0];
 	g_hoverPoint[1] = hit[1];
-	if (TacFight()) TacHover(hit);
+	if (TacFight()) TacHover(hex);
 }
 
 bool CombatPlayerHasGun()	// not fists, not a blade or a bat

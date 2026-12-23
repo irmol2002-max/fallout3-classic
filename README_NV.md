@@ -1,6 +1,6 @@
 # Fallout New Vegas Classic
 
-Version 0.2.0, experimental, for New Vegas and for Tale of Two Wastelands.
+Version 0.2.1, experimental, for New Vegas and for Tale of Two Wastelands.
 Plays Fallout: New Vegas the way Fallout 1 and 2 played: a fixed top-down view at their own angle,
 turn-based fights with action points, and the game's own interface. It is the same mod as Fallout 3
 Classic, built for New Vegas.
@@ -15,6 +15,13 @@ tag skills, traits), crafting, Caravan, blackjack, roulette, a slot machine and 
 **Not tried yet:** a playthrough from the start, fights with companions, the Strip and the other big places,
 hardcore mode and the add-ons (Dead Money, Honest Hearts, Old World Blues, Lonesome Road). **Tale of Two Wastelands:** tried in Megaton and Springvale (camera,
 roof cut, bar, minimap); a new game from Vault 101 not tried yet. Keep a save from before you install it.
+
+## What's new in 0.2.1
+
+- Fixed: blood and other marks on the ground came out as black squares where a pavement or wall is drawn see-through.
+- Fixed: after getting stuck at the edge of a floor you could fall out of the world.
+- Fixed: in some places the lower half of the hex grid took no click, or marked the wrong hex.
+- Fixed: a click on the last letter of the bar's END TURN did nothing.
 
 ## What's new in 0.2.0
 

@@ -644,9 +644,17 @@ static void FollowGoal(PlayerCharacter* player)
 		// Boxed in with no jump (Space ends turns): pushed onto the Rangers' junk on the Statesman Hotel roof,
 		// then into their sandbag fort, whose walls the map does not know (every route out ran into one, and
 		// the routes planned round them ended inside), 2026-12-03. Outside a fight, a way point this near is
-		// hopped onto, as Fallout's hexes never knew such pockets.
-		if (stalled > 3000 && distance < 120 && fabsf(p.z - player->posZ) < 80
-			&& (CombatWalkBudget() < 0 || g_tactics))
+		// hopped onto, as Fallout's hexes never knew such pockets. Only with floor all round it: the map runs up to
+		// the floor's edge by the Super-Duper Mart's inner door, and the player slid off and fell out of the world (2026-12-22).
+		bool hop = stalled > 3000 && distance < 120 && fabsf(p.z - player->posZ) < 80 && (CombatWalkBudget() < 0 || g_tactics);
+		for (int i = 0; hop && i < 4; ++i)
+		{
+			float x = p.x + (i == 0 ? 40 : i == 1 ? -40 : 0), y = p.y + (i == 2 ? 40 : i == 3 ? -40 : 0);
+			const float above[3] = { x, y, p.z + 60 }, below[3] = { x, y, p.z - 60 };
+			RayHit floor;
+			hop = RayCast(player->parentCell, above, below, &floor);
+		}
+		if (hop)
 		{
 			Log("walk: stuck %.0f from the next way point; a hop onto it at (%.0f %.0f %.0f)", distance, p.x, p.y, p.z);
 			char line[64];
@@ -905,16 +913,29 @@ static void MouseWalk(PlayerCharacter* player, const float* camPos, const float*
 		wasDown = down;
 		DWORD now = GetTickCount();
 		// A click on the bar or the aimed-shot panel is for them, not an order in the world.
-		if (HudMouse((float)cursor.x, (float)cursor.y, (float)client.bottom, pressed)
-			|| MinimapContains((float)cursor.x, (float)cursor.y, (float)client.right, (float)client.bottom)) down = pressed = false;
+		g_onInterface = HudMouse((float)cursor.x, (float)cursor.y, (float)client.bottom, pressed)
+			|| MinimapContains((float)cursor.x, (float)cursor.y, (float)client.right, (float)client.bottom);
+		if (g_onInterface) down = pressed = false;
 		if (pressed)
 			Log("pick: cursor (%ld %ld) -> world (%.0f %.0f %.0f); player (%.0f %.0f %.0f)",
 				cursor.x, cursor.y, hit[0], hit[1], hit[2], player->posX, player->posY, player->posZ);
 
+		// The hex pointed at: the point a walk order would go to, not the ray's first hit. By the Super-Duper Mart's
+		// entrance something not drawn hangs over the floor, and half the board there took no pointer (2026-12-23).
+		static float hex[3];
+		static float hexRay[6];
+		static DWORD hexAt = 0;
+		if (g_tactics && !g_onInterface && (pressed || now - hexAt > 250 || (now - hexAt > 30 && memcmp(hexRay, g_cursorRay, sizeof hexRay))))
+		{
+			aim();
+			memcpy(hex, ground, sizeof hex);
+			memcpy(hexRay, g_cursorRay, sizeof hexRay);
+			hexAt = now;
+		}
 		if (budget >= 0)
 		{
 			// In a fight a click is an attack order or a walk order, and only on the player's turn.
-			CombatHover(hit);
+			CombatHover(hit, hex);
 			// A usable thing under the pointer, people left to the fight: a click walks up and uses it, the
 			// walk paid in action points as any walk. Anchorage's depot fight is fought round the fuel tanks
 			// it asks the player to blow up, and a click on one only walked (2026-11-25).
@@ -931,7 +952,7 @@ static void MouseWalk(PlayerCharacter* player, const float* camPos, const float*
 			// Right button: the aimed-shot panel for the enemy under the pointer (Fallout 1's called shot).
 			if (rightPressed && thing && CombatPointedAt() == nullptr) CombatShootThing(thing);	// a thing, no enemy: fire at it
 			else if (rightPressed) CombatAimToggle();
-			if (g_tactics) { if (pressed && !TacClick(hit)) TacWalkOrder(hit, thing); }
+			if (g_tactics) { if (pressed && !TacClick(hit)) TacWalkOrder(hex, thing); }
 			else if (down && CombatClick(hit, pressed)) ClearGoal();
 			else if (pressed && thing) { UseGoal(player, thing); lastPlan = now; }
 			else if (pressed) { aim(); SetGoal(player, ground[0], ground[1], ground[2], nullptr); lastPlan = now; holdWalk = true; }
@@ -940,7 +961,7 @@ static void MouseWalk(PlayerCharacter* player, const float* camPos, const float*
 		{
 			// Exploring: click a thing to walk up and use it, click or drag on the ground to walk there.
 			TESObjectREFR* hover = ExploreHover(origin, dir, cutZ, onSurface ? hit : nullptr);
-			if (g_tactics) TacExplore(hit, false);
+			if (g_tactics) TacExplore(hex, false);
 			if (rightPressed) Log("right: pointer (%ld %ld) over %08lX", cursor.x, cursor.y, hover ? hover->refID : 0);
 			// Right button on a character: attack it (asks once more first), as Fallout 1's attack cursor.
 			if (rightPressed && hover && hover->baseForm && (hover->baseForm->typeID == kForm_NPC || hover->baseForm->typeID == kForm_Creature))
@@ -2639,25 +2660,27 @@ static HRESULT __stdcall DrawIndexedHook(IDirect3DDevice9* d, D3DPRIMITIVETYPE t
 		&& SUCCEEDED(d->GetRenderState(D3DRS_ZWRITEENABLE, &write)) && write)
 	{
 		++g_ghostDraws;
-		// Its part below the player's feet first, solid: Vault 101's rooms are built of kit pieces whose one
+		// Its part below the player's feet first, unfaded: Vault 101's rooms are built of kit pieces whose one
 		// mesh is a wall and the floor before it, and a wall ghosted in front of the player took its floor
 		// along: black patches round the player that moved as the player walked (2026-12-16). Below the feet
 		// nothing hides the player from a camera above. The plane is the ceiling cut's (SetupCameraHook).
+		// Unfaded, not with blending off: the blood on a ghosted pavement came out as black squares (2026-12-22).
+		// The fade is the alpha of the lighting shaders' AmbientColor, pixel constant 1 (both games).
 		if (g_isoCamOn)
 		{
 			const CamFrustum& f = g_ringCam.frustum;
 			float plane[4] = { 0, -g_ringCam.up[2] * (f.top - f.bottom) / 2, -g_ringCam.dir[2] * (f.farPlane - f.nearPlane),
 				g_ghostFloorZ - g_ringCam.pos[2] - g_ringCam.dir[2] * f.nearPlane };
-			DWORD planes = 0, alphaTest = FALSE;
+			DWORD planes = 0;
+			float ambient[4] = {};
 			d->GetRenderState(D3DRS_CLIPPLANEENABLE, &planes);
-			d->GetRenderState(D3DRS_ALPHATESTENABLE, &alphaTest);
+			d->GetPixelShaderConstantF(1, ambient, 1);
+			float unfaded[4] = { ambient[0], ambient[1], ambient[2], 1 };
 			d->SetClipPlane(2, plane);
 			d->SetRenderState(D3DRS_CLIPPLANEENABLE, planes | D3DCLIPPLANE2);
-			d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
-			d->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+			d->SetPixelShaderConstantF(1, unfaded, 1);
 			g_origDrawIndexed(d, type, base, minIndex, vertices, start, count);
-			d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
-			d->SetRenderState(D3DRS_ALPHATESTENABLE, alphaTest);
+			d->SetPixelShaderConstantF(1, ambient, 1);
 			d->SetRenderState(D3DRS_CLIPPLANEENABLE, planes);
 		}
 		d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);

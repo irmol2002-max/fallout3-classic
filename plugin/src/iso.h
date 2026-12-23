@@ -87,6 +87,7 @@ extern bool g_tactics;	// it is on: ini [Combat] Mode=Tactics
 bool CombatTactics(bool on);	// between fights; false = this game has no tactics mode yet
 bool TacClick(const float hit[3]);	// the button pressed in the player's turn: true when it was an attack, or nothing may be ordered now
 void TacWalkOrder(const float hit[3], TESObjectREFR* use);	// to the hex there, or up to a thing to use it
+extern bool g_onInterface;	// the pointer is on the bar or the map: no hex of the world is pointed at
 void TacExplore(float hit[3], bool order);	// outside a fight: shows the hex under the pointer; order: hit is moved to its middle
 void TacPan(float across, float upward);	// the walking keys move the view in a fight
 void TacFocus(float at[2]);	// every frame: where the view's middle goes, given the player's place
@@ -133,7 +134,7 @@ bool HudMouse(float x, float y, float clientHeight, bool pressed);	// true: the 
 
 // combat.cpp, for the HUD
 bool CombatState(float* ap, float* maxAP, bool* playersTurn);	// false when not in a fight
-void CombatHover(const float hit[3]);	// every frame in a fight: the ground point under the pointer
+void CombatHover(const float hit[3], const float hex[3]);	// every frame in a fight: the first surface under the pointer; the point a walk order would go to
 int CombatPlayerAC();	// Fallout 1's armour class: Agility + action points left unspent last turn
 float CombatEnemyShot(TESObjectREFR* shooter, float* lift);	// an enemy fires: radians to turn the shot aside (0 = on target), and to raise it
 float CombatShotDeflection(float* lift);	// radians to turn the player's next shot aside (a rolled miss) and to raise it; 0 = on target

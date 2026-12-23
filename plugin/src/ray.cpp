@@ -18,7 +18,7 @@
 //   record +0x40              how far along the ray the hit is (0..1); +0x80 the Havok body hit,
 //                             whose own filter is at +0x1C
 //   0x004780D0                Havok body -> scene node; 0x004E7B90 scene node -> reference
-bool RayCast(TESObjectCELL* cell, const float from[3], const float to[3], RayHit* hit)
+static bool CastOnce(TESObjectCELL* cell, const float from[3], const float to[3], RayHit* hit)
 {
 	__declspec(align(16)) UInt8 record[0xB0];
 	((void (__thiscall*)(UInt8*))G(0x00468F40, 0x004A3C20))(record);
@@ -36,6 +36,23 @@ bool RayCast(TESObjectCELL* cell, const float from[3], const float to[3], RayHit
 	void* node = ((void* (__cdecl*)(UInt8*))G(0x004780D0, 0x00C7FA90))(body);
 	hit->ref = node ? ((TESObjectREFR* (__cdecl*)(void*))G(0x004E7B90, 0x0056F930))(node) : nullptr;
 	return true;
+}
+
+// The first real surface: not the volumes that only mark a place (Havok layers 12 trigger, 21 acoustic space, 22 actor zone,
+// 23 projectile zone, 31 avoid box). An actor zone stands in the yard of Vault 3 in New Vegas, never drawn: the hexes
+// under it took no pointer (2026-12-23).
+bool RayCast(TESObjectCELL* cell, const float from[3], const float to[3], RayHit* hit)
+{
+	float start[3] = { from[0], from[1], from[2] };
+	for (int zone = 0; zone < 8; ++zone)
+	{
+		if (!CastOnce(cell, start, to, hit)) return false;
+		if (hit->layer != 12 && hit->layer != 31 && (hit->layer < 21 || hit->layer > 23)) return true;
+		float d[3] = { to[0] - hit->pos[0], to[1] - hit->pos[1], to[2] - hit->pos[2] }, left = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+		if (left < 1) return false;
+		for (int i = 0; i < 3; ++i) start[i] = hit->pos[i] + d[i] / left * 0.5f;	// on from just inside it
+	}
+	return false;
 }
 
 // ---- things that hide the player ---------------------------------------------------------------

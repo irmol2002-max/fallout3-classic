@@ -1,6 +1,6 @@
 # Fallout 3 Classic
 
-Version 0.2.0, experimental. Plays Fallout 3 the way Fallout 1 and 2 played: a fixed top-down view at their own angle,
+Version 0.2.1, experimental. Plays Fallout 3 the way Fallout 1 and 2 played: a fixed top-down view at their own angle,
 turn-based fights with action points, and Fallout 3's own interface.
 
 **Project status:** I'm working on other projects too, but I keep patching this one as bugs are reported
@@ -12,6 +12,13 @@ and 13 major side quests. The opening (birth to the G.O.A.T.) and many remaining
 been played through end to end, and rough edges remain. If you run into tight clutter, awkward stairs,
 or elevated balcony switches, use the dedicated **1ST [F]** button on the HUD bar (or press **F**) to
 hop straight into First Person and right back. Keep a save from before you install it.
+
+## What's new in 0.2.1
+
+- Fixed: blood and other marks on the ground came out as black squares where a pavement or wall is drawn see-through.
+- Fixed: after getting stuck at the edge of a floor you could fall out of the world (by the Super-Duper Mart's inner door).
+- Fixed: in some places the lower half of the hex grid took no click, or marked the wrong hex.
+- Fixed: a click on the last letter of the bar's END TURN did nothing.
 
 ## What's new in 0.2.0
 

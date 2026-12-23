@@ -1049,11 +1049,12 @@ static void TacOver()	// the fight is over, however it ended; no actor is touche
 }
 
 // ---- the player's orders ------------------------------------------------------------------------------------------
+bool g_onInterface = false;
 static int TacNodeAt(const float hit[3]) { return g_board.Find({ hit[0], hit[1], hit[2] }, tac::kHex * 0.7f); }
 
 static void TacHover(const float hit[3])	// every frame in a fight
 {
-	int node = g_tacPoint >= 0 ? g_tacPoint : g_pointedAt ? -1 : TacNodeAt(hit);
+	int node = g_tacPoint >= 0 ? g_tacPoint : g_pointedAt || g_onInterface ? -1 : TacNodeAt(hit);
 	if (node != g_hoverNode) { g_hoverNode = node; g_tilesStale = true; }
 }
 
@@ -1107,7 +1108,7 @@ void TacExplore(float hit[3], bool order)
 {
 	TESObjectREFR* player = Player();
 	if (g_boardCell != player->parentCell || hypotf(player->posX - g_boardAt.x, player->posY - g_boardAt.y) > 700 || fabsf(player->posZ - g_boardAt.z) > 400) TacBuild(player, 34);
-	int node = TacNodeAt(hit);
+	int node = g_onInterface ? -1 : TacNodeAt(hit);
 	if (node != g_hoverNode) { g_hoverNode = node; g_tilesStale = true; }
 	if (order && node >= 0) memcpy(hit, &g_board.nodes[node].at, 12);
 	TacPaint();

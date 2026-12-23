@@ -35,7 +35,7 @@ OUT = os.path.join(ROOT, BUILT, "menus")
 # them. On the right the INV, CHA, MAP and END TURN buttons. plugin/src/hud.cpp places it, fills it and reads the buttons' places back from here, by name.
 # Units: the screen is 960 high.
 BAR_W, BAR_H = 860, 172
-BTN_X, BTN_W, BTN_H = 736, 112, 26
+BTN_X, BTN_W, BTN_H = 736, 122, 26	# END TURN is 119 wide with its margin: a click on its last letter did nothing (2026-12-23)
 
 def _lights():
     return "".join(rf"""
