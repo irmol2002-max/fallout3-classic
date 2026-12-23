@@ -1,4 +1,4 @@
-# Fallout New Vegas Classic Isometric Mod
+# Fallout New Vegas Isometric Mod
 
 Version 0.2.2, experimental, for New Vegas and for Tale of Two Wastelands.
 Plays Fallout: New Vegas the way Fallout 1 and 2 played: a fixed top-down view at their own angle,
