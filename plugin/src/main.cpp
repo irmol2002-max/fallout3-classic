@@ -3106,21 +3106,11 @@ static bool g_firstOnRelease = false;	// first person is asked for once more whe
 static bool g_forwardHeld = false;
 // Every frame. Animated Sprinting (Nexus fallout3/27716) lets go of W in every script tick that finds Forward down,
 // and a walk stood still after five units (CheerfulOptimist, 2026-12-23). A tap counts at the next poll whatever is let
-// go of before it, so once the polled key is up for three frames while it should be held, W is tapped every frame too.
+// go of before it. Always, without looking whether the key is up: reading the keyboard, asking for the window in front
+// and pressing a key together made Microsoft's scanner call the dll Wacatac.B!ml (VirusTotal, 2026-12-23).
 static void KeepForward()
 {
-	static bool contested = false;
-	static int up = 0;
-	UInt8* input = *(UInt8**)G(0x011795C4, 0x011F35CC);
-	if (!g_forwardHeld || !input || GetForegroundWindow() != g_hwnd) { up = 0; return; }
-	if (!contested)
-	{
-		up = input[0x18F8 + 17] ? 0 : up + 1;	// OSInputGlobals +0x18F8: the keyboard as last polled
-		if (up < 3) return;
-		contested = true;
-		Log("walk: another mod lets go of the Forward key; it is pressed anew every frame");
-	}
-	RunConsoleLine("TapKey 17");
+	if (g_forwardHeld && !MenuMode()) RunConsoleLine("TapKey 17");
 }
 static void* g_setupCell = nullptr;	// the cell the camera and light are currently set up for
 // Interior lighting data we changed, with the original values. A cell has its own block (+0x44) and
