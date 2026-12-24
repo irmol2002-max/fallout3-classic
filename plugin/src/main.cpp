@@ -2108,6 +2108,7 @@ static int g_passDraws = 0, g_passTriangles = 0, g_passBig = 0;	// draw calls si
 struct RingCamera { float pos[3], dir[3], up[3], right[3]; CamFrustum frustum; };
 static RingCamera g_ringCam;		// the isometric camera as last set up
 static bool g_isoCamOn = false;		// it is the camera set up right now
+static bool g_depthReversed = false;	// depth is 1 at the near plane and 0 at the far one: the mod LOD Flicker Fix, in both games (2026-12-24)
 static bool g_ringPlayer = false;	// wanted (hud.cpp, IsoRingWanted)
 static float g_ringReach = 0;		// the move ring's radius; 0 = none
 static int g_worldDraws = 0;		// draws with the isometric camera this frame
@@ -2162,6 +2163,20 @@ void IsoRingWanted(bool player, float reach)
 	}
 }
 
+// "World z <= top" for the isometric camera as a clip plane. With shaders D3D wants it in clip space; for a parallel
+// projection a world point is cam + right*x + up*(yc*halfHeight) + dir*(near + zc*(far-near)), so it is a plane in
+// (yc, zc) only (right has no z). Reversed, zc is 1 less the depth.
+static void CutPlane(float top, float plane[4])
+{
+	const RingCamera& c = g_ringCam;
+	const CamFrustum& f = c.frustum;
+	plane[0] = 0;
+	plane[1] = -c.up[2] * (f.top - f.bottom) / 2;
+	plane[2] = -c.dir[2] * (f.farPlane - f.nearPlane);
+	plane[3] = top - c.pos[2] - c.dir[2] * f.nearPlane;
+	if (g_depthReversed) { plane[3] += plane[2]; plane[2] = -plane[2]; }
+}
+
 static void __fastcall SetupCameraHook(void* renderer, void*, const float* pos, const float* dir, const float* up,
 	const float* right, const CamFrustum* frustum, const float* viewport)
 {
@@ -2179,17 +2194,16 @@ static void __fastcall SetupCameraHook(void* renderer, void*, const float* pos, 
 		memcpy(g_ringCam.up, up, sizeof g_ringCam.up);
 		memcpy(g_ringCam.right, right, sizeof g_ringCam.right);
 		g_ringCam.frustum = *frustum;
+		bool reversed = *(float*)((UInt8*)renderer + 0x9E8) < 0;	// the renderer's projection, row 3 column 3 (same place in both games)
+		if (reversed != g_depthReversed) Log("camera: depth runs %s", reversed ? "backwards (LOD Flicker Fix)" : "forwards");
+		g_depthReversed = reversed;
 	}
 	if (g_ringDebug) Log("ringdbg camera set up: isometric %d, %d world draws so far", g_isoCamOn, g_worldDraws);
 	bool cut = g_isoCamOn && g_isoCutHeight > 0;
 	if (cut)
 	{
-		// With shaders D3D wants the plane in clip space. For a parallel projection a world point is
-		// cam + right*x + up*(yc*halfHeight) + dir*(near + zc*(far-near)), so "world z <= cut" becomes
-		// a plane in (yc, zc) only (right has no z).
-		float halfHeight = (frustum->top - frustum->bottom) / 2;
-		float plane[4] = { 0, -up[2] * halfHeight, -dir[2] * (frustum->farPlane - frustum->nearPlane),
-			g_isoCutZ - pos[2] - dir[2] * frustum->nearPlane };
+		float plane[4];
+		CutPlane(g_isoCutZ, plane);
 		device->SetClipPlane(1, plane);
 	}
 	// Plane 1, and only its own bit: plane 0 and the other bits are left as the engine has them
@@ -2243,7 +2257,8 @@ static RingVertex RingPoint(const float p[3], float width, float height, BYTE al
 	float y = rel[0] * c.up[0] + rel[1] * c.up[1] + rel[2] * c.up[2];
 	float z = rel[0] * c.dir[0] + rel[1] * c.dir[1] + rel[2] * c.dir[2];
 	float nx = (2 * x - (f.right + f.left)) / (f.right - f.left), ny = (2 * y - (f.top + f.bottom)) / (f.top - f.bottom);
-	return { (nx + 1) / 2 * width - 0.5f, (1 - ny) / 2 * height - 0.5f, (z - f.nearPlane) / (f.farPlane - f.nearPlane), 1, D3DCOLOR_ARGB(alpha, 70, 210, 255) };
+	float deep = (z - f.nearPlane) / (f.farPlane - f.nearPlane);
+	return { (nx + 1) / 2 * width - 0.5f, (1 - ny) / 2 * height - 0.5f, g_depthReversed ? 1 - deep : deep, 1, D3DCOLOR_ARGB(alpha, 70, 210, 255) };
 }
 
 // A soft band round the player's feet: clear at its inner and outer edge, alpha in the middle. Lifted 3
@@ -2292,7 +2307,7 @@ static void DrawRing(IDirect3DDevice9* d, const char* when, bool rebind)
 	d->SetPixelShader(nullptr);
 	d->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
 	for (DWORD i = 0; i < 8; ++i) d->SetTexture(i, nullptr);
-	static const DWORD states[][2] = { { D3DRS_ZENABLE, D3DZB_TRUE }, { D3DRS_ZFUNC, D3DCMP_LESSEQUAL }, { D3DRS_ZWRITEENABLE, FALSE },
+	static const DWORD states[][2] = { { D3DRS_ZENABLE, D3DZB_TRUE }, { D3DRS_ZWRITEENABLE, FALSE },
 		{ D3DRS_ALPHABLENDENABLE, TRUE }, { D3DRS_SRCBLEND, D3DBLEND_SRCALPHA }, { D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA },
 		{ D3DRS_BLENDOP, D3DBLENDOP_ADD }, { D3DRS_SEPARATEALPHABLENDENABLE, FALSE }, { D3DRS_ALPHATESTENABLE, FALSE },
 		{ D3DRS_CULLMODE, D3DCULL_NONE }, { D3DRS_LIGHTING, FALSE }, { D3DRS_FOGENABLE, FALSE }, { D3DRS_STENCILENABLE, FALSE },
@@ -2300,6 +2315,8 @@ static void DrawRing(IDirect3DDevice9* d, const char* when, bool rebind)
 		{ D3DRS_COLORWRITEENABLE, D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE },
 		{ D3DRS_SRGBWRITEENABLE, FALSE }, { D3DRS_FILLMODE, D3DFILL_SOLID }, { D3DRS_SHADEMODE, D3DSHADE_GOURAUD } };
 	for (auto& st : states) d->SetRenderState((D3DRENDERSTATETYPE)st[0], st[1]);
+	const DWORD inFront = g_depthReversed ? D3DCMP_GREATEREQUAL : D3DCMP_LESSEQUAL, behind = g_depthReversed ? D3DCMP_LESS : D3DCMP_GREATER;
+	d->SetRenderState(D3DRS_ZFUNC, inFront);
 	d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
 	d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
 	d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
@@ -2323,11 +2340,11 @@ static void DrawRing(IDirect3DDevice9* d, const char* when, bool rebind)
 		for (int hidden = 0; hidden < 2; ++hidden)
 		{
 			if (hidden) for (RingVertex& v : flat) v.colour = (v.colour & 0x00FFFFFF) | ((v.colour >> 24) * 2 / 5) << 24;
-			d->SetRenderState(D3DRS_ZFUNC, hidden ? D3DCMP_GREATER : D3DCMP_LESSEQUAL);
+			d->SetRenderState(D3DRS_ZFUNC, hidden ? behind : inFront);
 			for (size_t first = 0; first < flat.size(); first += 30000)
 				g_origDrawUP(d, D3DPT_TRIANGLELIST, (UINT)((std::min)(flat.size() - first, (size_t)30000) / 3), &flat[first], sizeof(RingVertex));
 		}
-		d->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+		d->SetRenderState(D3DRS_ZFUNC, inFront);
 	}
 	else if (g_ringPlayer) RingBand(d, feet, 34, 10, 235, (float)desc.Width, (float)desc.Height, g_ringTilt);
 	// The move ring is not hidden by what stands in front: behind shelves and walls it showed only in
@@ -2670,9 +2687,8 @@ static HRESULT __stdcall DrawIndexedHook(IDirect3DDevice9* d, D3DPRIMITIVETYPE t
 		// The fade is the alpha of the lighting shaders' AmbientColor, pixel constant 1 (both games).
 		if (g_isoCamOn)
 		{
-			const CamFrustum& f = g_ringCam.frustum;
-			float plane[4] = { 0, -g_ringCam.up[2] * (f.top - f.bottom) / 2, -g_ringCam.dir[2] * (f.farPlane - f.nearPlane),
-				g_ghostFloorZ - g_ringCam.pos[2] - g_ringCam.dir[2] * f.nearPlane };
+			float plane[4];
+			CutPlane(g_ghostFloorZ, plane);
 			DWORD planes = 0;
 			float ambient[4] = {};
 			d->GetRenderState(D3DRS_CLIPPLANEENABLE, &planes);
@@ -3069,7 +3085,7 @@ static void IsoSetup()
 	InstallLookHook();
 	static const char* lines[] = {
 		"DisableControl 4" PLAYER_ONLY,		// Attack: clicks are orders, the plugin presses Attack itself
-		"DisableControl 12" PLAYER_ONLY,	// Jump: Space ends the turn
+		"DisableControl 12" PLAYER_ONLY,	// Jump: Space ends the turn (given back outside a fight, Tick)
 #ifndef GAME_NV	// New Vegas will not open the Pip-Boy in third person with it off (seen 2026-12-18); the
 		"DisableControl 13" PLAYER_ONLY,	// Toggle POV: first person makes no sense here
 #endif					// camera goes back to third person by itself after a switch (CameraNodeUpdateHook)
@@ -3101,6 +3117,7 @@ static bool g_fpNavMode = false;	// true when switched into first person for tig
 static bool g_introRunning = false;	// opening quests CG00..CG03 still running
 static bool g_lockKeys = false;
 static bool g_attackBlocked = true;
+static bool g_jumpBlocked = true;
 static bool g_attackOnRelease = false;	// Attack is given back once the left button is up (the 1ST click would fire)
 static bool g_firstOnRelease = false;	// first person is asked for once more when F is up
 static bool g_forwardHeld = false;
@@ -3672,7 +3689,7 @@ static void IsoOn(PlayerCharacter* player)
 	g_fpNavMode = false;
 	g_setupCell = nullptr;
 	IsoSetup();
-	g_attackBlocked = true;
+	g_attackBlocked = g_jumpBlocked = true;
 	g_lockKeys = false;
 	// The engine's own first/third-person switch (found with "!watchplayer 5A8": it writes the
 	// wanted-state byte at +0x5AA; the camera update then sets bThirdPerson). 0 = third person.
@@ -5021,6 +5038,10 @@ static void Tick()
 	bool blockAttack = !MenuMode();
 	if (g_iso && blockAttack != g_attackBlocked) RunConsoleLine(blockAttack ? "DisableControl 4" PLAYER_ONLY : "EnableControl 4");
 	g_attackBlocked = blockAttack;
+	// Space ends the turn in a fight and jumps outside one (CheerfulOptimist, 2026-12-24); the press that ended the last turn does not jump.
+	bool blockJump = CombatWalkBudget() >= 0 || (g_jumpBlocked && (GetAsyncKeyState(VK_SPACE) & 0x8000));
+	if (g_iso && blockJump != g_jumpBlocked) RunConsoleLine(blockJump ? "DisableControl 12" PLAYER_ONLY : "EnableControl 12");
+	g_jumpBlocked = blockJump;
 	bool wantCursor = (g_iso && g_isoOrthoWidth > 0 && (!MenuMode() || (g_pointerMenu && !g_gameCursorShown))) || (g_flatPipboy && !g_iso);	// other menus draw their own cursor
 	CURSORINFO info = { sizeof(info) };
 	bool showing = GetCursorInfo(&info) && (info.flags & CURSOR_SHOWING);

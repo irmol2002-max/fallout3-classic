@@ -1,6 +1,6 @@
 # Fallout 3 Isometric Mod
 
-Version 0.2.4, experimental. Plays Fallout 3 the way Fallout 1 and 2 played: a fixed top-down view at their own angle,
+Version 0.2.5, experimental. Plays Fallout 3 the way Fallout 1 and 2 played: a fixed top-down view at their own angle,
 turn-based fights with action points, and Fallout 3's own interface.
 
 **Project status:** I'm working on other projects too, but I keep patching this one as bugs are reported
@@ -12,6 +12,13 @@ and 13 major side quests. The opening (birth to the G.O.A.T.) and many remaining
 been played through end to end, and rough edges remain. If you run into tight clutter, awkward stairs,
 or elevated balcony switches, use the dedicated **1ST [F]** button on the HUD bar (or press **F**) to
 hop straight into First Person and right back. Keep a save from before you install it.
+
+## What's new in 0.2.5
+
+- Fixed: with the LOD Flicker Fix mod installed, ceilings, roofs and walls stood between you and the camera, and the
+  combat grid was drawn over walls. The ceiling cut and the see-through walls work together with that mod now
+  (CheerfulOptimist's and flynntaggart7056's reports).
+- **Space jumps** outside a fight, as in the regular game (CheerfulOptimist's idea). In a fight it still ends your turn.
 
 ## What's new in 0.2.4
 
@@ -295,6 +302,7 @@ is not running") a few seconds after a save loads. Check, in this order:
 | Left click on a person or thing | walk up and talk, open or take |
 | Left click twice on something that is not yours | steal it |
 | W A S D | walk up, left, down, right on the screen |
+| Space | jump (in a fight it ends your turn) |
 | Mouse wheel, or `=` / `-` | slight smooth zoom in / out |
 | Left / Right arrow | turn the view a quarter |
 | Alt (held) | highlight loot, containers, doors, corpses, and characters, and show the ring on the floor under you (ARPG-style; both also appear automatically in combat, and outlines on whatever is under the pointer) |
