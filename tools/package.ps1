@@ -7,7 +7,7 @@
 # Wastelands build): dist\FalloutNewVegasIsometricMod-<version>.zip and its add-ons, with the ini files renamed for it.
 #requires -Version 7
 # (Windows PowerShell's Compress-Archive writes backslashes into the zip, which Linux cannot unpack: 0.2.1 and 0.2.2.)
-param([string]$Version = "0.2.11", [switch]$NV)
+param([string]$Version = "0.2.12", [switch]$NV)
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
 $stage = Join-Path $root "dist\stage"

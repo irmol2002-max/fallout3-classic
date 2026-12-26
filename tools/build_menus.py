@@ -182,7 +182,7 @@ PIP_TABS = rf"""<!-- isometric mod: the Pip-Boy's pages as buttons under a flat 
 # The aimed-shot panel (Fallout 1's called shot): a title, up to six body parts with the chance to hit
 # each, and a line on how to leave, on the game's own dark backdrop with a HUD-green frame.
 # plugin/src/hud.cpp shows it and fills it.
-AIM_SIZE = (512, 330)
+AIM_SIZE = (512, 362)
 
 def _aimrow(i):
     return rf"""
@@ -219,8 +219,8 @@ AIM = rf"""
 			<depth> -2 </depth>
 			<systemcolor> &nosystemcolor; </systemcolor>
 		</image>{_frame(*AIM_SIZE)}
-		<text name="IsoAimTitle"> <font> 1 </font> <x> 36 </x> <y> 26 </y> <string></string> </text>{"".join(_aimrow(i) for i in range(6))}
-		<text name="IsoAimHint"> <font> 1 </font> <x> 36 </x> <y> 268 </y> <alpha> 150 </alpha> <string> Click outside to cancel </string> </text>
+		<text name="IsoAimTitle"> <font> 1 </font> <x> 36 </x> <y> 26 </y> <string></string> </text>{"".join(_aimrow(i) for i in range(7))}
+		<text name="IsoAimHint"> <font> 1 </font> <x> 36 </x> <y> 300 </y> <alpha> 150 </alpha> <string> Click outside to cancel </string> </text>
   </rect>
 """
 
@@ -472,7 +472,7 @@ EDITS = {
 _BTNS = ("IsoBtnInv", "IsoBtnCha", "IsoBtnMap", "IsoBtnFirst", "IsoBtnEnd")
 _BAR = ["IsoBarLine0", "IsoBarLine1", "IsoBarLine2", "IsoBarStatus", "IsoBarStats", "IsoBarWeapon", "IsoBarFlags"] \
     + [f"IsoBarAP/IsoAP{i}" for i in range(12)] + [f"{b}/over" for b in _BTNS]
-_AIM = ["IsoAimTitle"] + [f"IsoAimRow{i}/{c}" for i in range(6) for c in ("part", "hit", "over")]
+_AIM = ["IsoAimTitle"] + [f"IsoAimRow{i}/{c}" for i in range(7) for c in ("part", "hit", "over")]
 NEEDS = {
     (True, "main/hud_main_menu.xml"): [f"HUDMainMenu/{b}/{c}" for b in ("IsoBar", "IsoBarClassic") for c in _BAR]
         + [f"HUDMainMenu/{a}/{c}" for a in ("IsoAim", "IsoAimClassic") for c in _AIM]

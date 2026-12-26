@@ -244,7 +244,7 @@ static int ButtonAt(Tile* panel, const std::vector<std::string>& names, float ux
 }
 
 static float g_clientHeight = 720;	// window height in pixels, last seen by the mouse code
-static const int kAimRows = 6;
+static const int kAimRows = 7;
 
 // The bar lies over this point of the window (pixels).
 bool HudCovers(float x, float y)

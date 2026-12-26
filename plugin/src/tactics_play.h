@@ -167,6 +167,7 @@ static struct TacAct
 static int g_tacStalls = 0;	// how often this fight stood still for half a minute
 static int g_lastStrike = 0;	// the round of the last attack
 static bool TacBusy() { return g_act.kind != TacAct::None; }
+static bool TacBlown() { return g_act.blown && !g_act.blast; }
 
 // Every blow and bullet ends in Actor::ApplyHit (0x0071C930, six callers): the hit's attacker at +0, what did
 // it at +8 (a projectile, an explosion), the damage worked out at +0x14. In a fight only a rolled hit counts,
@@ -184,9 +185,16 @@ static UInt64 __cdecl TacHitWay(TESObjectREFR* target, UInt32* at)
 		{
 			bool due = g_act.kind == TacAct::Strike && source->refID == g_act.who && target->refID == g_act.target && g_act.landed < g_act.hits;
 			bool critical = (*(UInt32*)(hit + 0x58) & 4) != 0;
-			Log("tactics:   %08X's blow at %08X, body part %d, %.1f damage%s: %s", source->refID, target->refID, *(int*)(hit + 0x10), *(float*)(hit + 0x14), critical ? ", critical" : "", due ? "counts" : "not rolled, dropped");
+			Log("tactics:   %08X's blow at %08X, body part %d, %.1f damage, %.1f to the part%s: %s", source->refID, target->refID, *(int*)(hit + 0x10), *(float*)(hit + 0x14), *(float*)(hit + 0x20), critical ? ", critical" : "", due ? "counts" : "not rolled, dropped");
 			if (!due) return TacAnswer(0);
 			++g_act.landed;
+			if (source == Player() && *(int*)(hit + 0x10) == kWeaponPart)
+			{
+				// An aimed shot stands in for V.A.T.S., where a weapon wears faster and a critical, which knocks it out of the hand, is likelier.
+				*(float*)(hit + 0x20) *= (float)GameSetting("fVATSDamageToWeaponMult", 1);
+				if (rand() % 100 < GameSetting("fVATSCriticalChanceBonus", 15)) *(UInt32*)(hit + 0x58) |= 4;
+				Log("tactics:   at the weapon: %.1f%s", *(float*)(hit + 0x20), *(UInt32*)(hit + 0x58) & 4 ? ", out of the hand" : "");
+			}
 		}
 	}
 	return TacWas(at, kTacHit);
@@ -854,7 +862,7 @@ static bool TacDrawn(TESObjectREFR* ref)	// the process's GetWeaponDrawn, which 
 	UInt8* process = TacProcess(ref);
 	return process && ((bool (__thiscall*)(void*))(*(void***)process)[G(0x450, 0x454) / 4])(process);
 }
-static void TacUnholster(TESObjectREFR* ref) { ((void (__thiscall*)(void*, bool))G(0x006FEF60, 0x008A6840))(ref, true); }
+static void TacUnholster(TESObjectREFR* ref, bool out = true) { ((void (__thiscall*)(void*, bool))G(0x006FEF60, 0x008A6840))(ref, out); }
 
 // Actor::QueueAttack (0x0070E560), the player's strikes too (it has a branch for the player; a tapped Attack
 // control is lost while the window is not in front): the attack animation the game's own AI would start, and its choice of group
@@ -921,7 +929,12 @@ static bool TacStrikeStep(TESObjectREFR* ref, DWORD now)	// true: the strike is 
 	switch (g_act.step)
 	{
 	case 0:	// faces the target, weapon out
-		if (!TacDrawn(ref) && now - g_act.pressAt > 700) { g_act.pressAt = now; TacUnholster(ref); }
+		if (!TacDrawn(ref) && now - g_act.pressAt > 700)
+		{
+			if (g_act.pressAt) TacUnholster(ref, false);	// one whose grenade went off in the hand counts as drawn already, and is not: down first
+			g_act.pressAt = now;
+			TacUnholster(ref);
+		}
 		if ((!TacDrawn(ref) || fabsf(TacApart(g_tacHeading, ref->rotZ)) > 0.1f) && now - g_act.stepAt < 2500) return false;
 		g_act.pressAt = 0;
 		return next(1);
@@ -1005,6 +1018,20 @@ static float TacPace()
 	return (std::min)(4.0f, kEnemyTurnSpeed * (foes <= 3 ? 1 : (std::min)(3.0f, 1 + (foes - 3) * 0.2f)));
 }
 
+// One with empty hands takes the best weapon they carry (Actor::GetBestWeapon, any type), as the game's own fighters do:
+// a raider whose rifle was shot out of the hands came with bare fists, a pistol in the pocket.
+static void TacRearm(TESObjectREFR* ref)
+{
+	if (Weapon(ref)) return;
+	UInt8* item = ((UInt8* (__thiscall*)(void*, int))(*(void***)ref)[G(0x3B8, 0x3BC) / 4])(ref, G(5, 6));
+	TESForm* weapon = item ? *(TESForm**)(item + 8) : nullptr;
+	if (!weapon) return;
+	char line[32];
+	sprintf(line, "equipitem %08X", weapon->refID);
+	RunConsoleLine(line, ref);
+	Log("tactics: %08X takes %08X from the pack", ref->refID, weapon->refID);
+}
+
 static void TacBeginTurn(Combatant* c)
 {
 	TESObjectREFR* ref = g_refs[c->id], *player = Player();
@@ -1024,6 +1051,7 @@ static void TacBeginTurn(Combatant* c)
 	g_seen.clear();
 	g_tacPoint = -1;
 	g_choices = 0;
+	if (c->team != 0) TacRearm(ref);
 	TacBuild(player, kTacBoard);
 	TacMuster();
 	for (size_t i = 0; i < g_men.size(); ++i) if (g_menIds[i] == player->refID && g_men[i].node < 0) { TacGiveUp("no navmesh where the player stands"); return; }

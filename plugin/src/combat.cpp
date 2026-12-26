@@ -7,6 +7,7 @@
 #include "turns.h"
 #include "fose/GameExtraData.h"
 #include "fose/GameMenus.h"
+#include "fose/GameSettings.h"
 #include "fose_common/SafeWrite.h"
 #include <d3d9types.h>
 #include <tuple>
@@ -20,6 +21,7 @@ bool g_combatEnabled = true;
 bool g_tactics = false;
 
 // tactics_play.h, at the end of this file: the tactics mode's own fight, on this file's roster and turn order.
+static bool TacBlown();		// something went off in this attack, and not by what was fired
 static bool TacFight();		// one is running
 static bool TacInstall();	// its hooks; false: not in this game
 static bool TacBusy();		// someone is walking or striking in it
@@ -412,14 +414,20 @@ TESObjectREFR* EnemyAt(const float hit[3])
 // part's bone (CombatAimPoint), so where it lands and what that does (more damage to the head, a
 // crippled limb) is the game's own locational damage, as in VATS. The penalties are Fallout 1 and 2's;
 // Fallout 3 has no eyes or groin to aim at. type = the part's slot in the body part data.
+// The last is what they hold, as in V.A.T.S. (CheerfulOptimist's idea): a hit there wears the weapon down, a broken one is
+// dropped, and a grenade or a mine goes off in the hand (all of it the game's own Actor::DamageEquipment).
+const int kWeaponPart = 14;
 struct AimPart { const char* name; int type; int penalty; };
 const AimPart kAimParts[] = {
 	{ "torso", 0, 0 }, { "head", 1, 40 }, { "left arm", 3, 30 }, { "right arm", 5, 30 }, { "left leg", 7, 20 }, { "right leg", 10, 20 },
+	{ "weapon", kWeaponPart, 40 },
 };
 const float kAimedAP = 1;
 TESObjectREFR* g_aimTarget = nullptr;	// the panel is open for this enemy; null = closed
 std::vector<int> g_aimRows;				// the panel's rows: kAimParts indexes of the parts the target has
 std::string g_aimNode;					// the bone the player's current attack is steered at; "" = the body
+TESObjectWEAP* g_aimWeapon = nullptr;	// the weapon the player's current attack is aimed at
+float g_aimWeaponLeft = 100;			// its condition when last looked at, in percent
 
 // An actor's body part data (BPTD): virtual 96 of its base form (0x0054E910 for creatures, which keep
 // it at +0x144; 0x0054A9B0 for NPCs, which share the game's default one; found through the vtables).
@@ -448,8 +456,28 @@ const char* PartString(TESObjectREFR* actor, int type, int offset)
 // The bone a shot at a body part is steered at: the one VATS uses, else the part's own node.
 const char* PartNode(TESObjectREFR* actor, int type)
 {
+	if (type == kWeaponPart)	// as V.A.T.S.: not one built into the body (a robot's). Only in the hex mode, where TacHitWay makes the wear count
+	{
+		TESObjectWEAP* weapon = Weapon(actor);
+		return TacFight() && weapon && !(((UInt8*)weapon)[0x100] & TESObjectWEAP::eFlag_EmbeddedWeapon) ? "Weapon" : nullptr;
+	}
 	const char* vats = PartString(actor, type, 0x0C);
 	return vats ? vats : PartString(actor, type, 0x04);
+}
+
+static std::string PartName(TESObjectREFR* actor, const AimPart& part)	// the game's name for it
+{
+	if (part.type == kWeaponPart) return CombatWeaponName(actor);
+	const char* own = PartString(actor, part.type, 0x1C);
+	return own ? own : part.name;
+}
+
+static double GameSetting(const char* name, double otherwise)
+{
+	Setting* setting = nullptr;
+	double value;
+	GameSettingCollection* all = GameSettingCollection::GetSingleton();
+	return all && all->GetGameSetting((char*)name, &setting) && setting && setting->Get(value) ? value : otherwise;
 }
 
 // The roll for a shot. A miss turns the projectile aside (MissAngle; main.cpp reads it).
@@ -990,8 +1018,7 @@ bool CombatAimPanel(std::string* title, std::vector<std::pair<std::string, int>>
 	rows->clear();
 	for (int i : g_aimRows)
 	{
-		const char* own = PartString(g_aimTarget, kAimParts[i].type, 0x1C);	// the game's name for it
-		std::string name = own ? own : kAimParts[i].name;
+		std::string name = PartName(g_aimTarget, kAimParts[i]);
 		name[0] = (char)toupper(name[0]);
 		rows->push_back({ name, HitChance(player, g_aimTarget, kAimParts[i].penalty) });
 	}
@@ -1018,13 +1045,16 @@ void CombatAimChoose(int row)
 		HudLog("Not enough action points.");
 		return;
 	}
+	std::string name = PartName(target, part);
+	if (TacFight() && TacBusy()) return;
+	g_aimWeapon = part.type == kWeaponPart ? Weapon(target) : nullptr;
+	g_aimWeaponLeft = g_aimWeapon ? Condition("GetWeaponHealthPerc", target) : 0;
 	if (TacFight())
 	{
-		if (!TacBusy()) TacStrike(player, target, part.penalty, PartString(target, part.type, 0x1C) ? PartString(target, part.type, 0x1C) : part.name, PartNode(target, part.type), kAimedAP);
+		TacStrike(player, target, part.penalty, name.c_str(), PartNode(target, part.type), kAimedAP);
 		return;
 	}
 	g_turns.Spend(kAimedAP);	// the attack's own cost is taken when the attack starts (CombatFrame)
-	std::string name = PartString(target, part.type, 0x1C) ? PartString(target, part.type, 0x1C) : part.name;
 	for (char& ch : name) ch = (char)tolower(ch);
 	Attack(target, HitChance(player, target, part.penalty), name.c_str(), PartNode(target, part.type));
 }
@@ -1563,7 +1593,30 @@ void CombatTick()
 			}
 			g_limbs[{ c.id, limb }] = condition;
 		}
-		if (Condition("GetDead", ref) != 0)
+		bool dead = Condition("GetDead", ref) != 0;
+		if (g_aimWeapon && ref == g_playerTarget)
+		{
+			const char* name = RefName(ref)[0] ? RefName(ref) : "The enemy", *weapon = g_aimWeapon->fullName.name.m_data ? g_aimWeapon->fullName.name.m_data : "weapon";
+			float left = dead ? 0 : Condition("GetWeaponHealthPerc", ref);
+			bool worn = left < g_aimWeaponLeft - 0.5f;
+			char line[128] = "";
+			if (!g_turns.Active() || g_turns.Current()->team != 0) g_aimWeapon = nullptr;	// later on they put it away themselves
+			else if (g_aimWeapon->eWeaponType >= TESObjectWEAP::kWeapType_OneHandGrenade)
+			{
+				if (TacBlown()) sprintf(line, "%.40s's %.40s blows up.", name, weapon);
+			}
+			else if (!dead && Weapon(ref) != g_aimWeapon) sprintf(line, "%.40s drops the %.40s.", name, weapon);
+			else if (!dead && worn) sprintf(line, "You hit %.40s's %.40s (%.0f%% left).", name, weapon, left);
+			if (line[0])
+			{
+				g_roundHarm = true;
+				HudLog(line);
+				Log("combat: %s", line);
+				g_aimWeaponLeft = left;
+				if (Weapon(ref) != g_aimWeapon || g_aimWeapon->eWeaponType >= TESObjectWEAP::kWeapType_OneHandGrenade) g_aimWeapon = nullptr;
+			}
+		}
+		if (dead)
 		{
 			Log("combat: %08X died", c.id);
 			if (g_refs.count(c.id) && RefName(g_refs[c.id])[0]) HudLog((std::string(RefName(g_refs[c.id])) + " dies.").c_str());

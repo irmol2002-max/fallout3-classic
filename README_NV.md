@@ -1,6 +1,6 @@
 # Fallout New Vegas Isometric Mod
 
-Version 0.2.11, experimental, for New Vegas and for Tale of Two Wastelands.
+Version 0.2.12, experimental, for New Vegas and for Tale of Two Wastelands.
 Plays Fallout: New Vegas the way Fallout 1 and 2 played: a fixed top-down view at their own angle,
 turn-based fights with action points, and the game's own interface. It is the same mod as the Fallout 3
 Isometric Mod, built for New Vegas.
@@ -15,6 +15,14 @@ tag skills, traits), crafting, Caravan, blackjack, roulette, a slot machine and 
 **Not tried yet:** a playthrough from the start, fights with companions, the Strip and the other big places,
 hardcore mode and the add-ons (Dead Money, Honest Hearts, Old World Blues, Lonesome Road). **Tale of Two Wastelands:** tried in Megaton and Springvale (camera,
 roof cut, bar, minimap); a new game from Vault 101 not tried yet. Keep a save from before you install it.
+
+## What's new in 0.2.12
+
+- **Aim at the weapon in their hand.** The aimed shot panel has a new row for it, as in V.A.T.S. (in the default hex fights; CheerfulOptimist's idea).
+  It is as hard to hit as the head. The hit does no harm to them, it wears the gun down, and a gun that breaks, or one hit
+  by a critical, drops out of their hand. A grenade or a mine goes off right there, so don't stand too close.
+- **Enemies with empty hands pull out another weapon** if they carry one, instead of coming at you with their fists.
+- If you use the optional Fallout 1 interface, update that file too: its aimed shot panel has the new row.
 
 ## What's new in 0.2.11
 
@@ -203,7 +211,7 @@ not running") a few seconds after a save loads. Check, in this order:
 ## Controls
 
 The same as in the Fallout 3 Isometric Mod: left click to walk, use, talk and (in a fight) attack; right click
-twice on someone to attack; right click in a fight for an aimed shot; Space or END TURN ends your turn (outside a fight Space jumps).
+twice on someone to attack; right click in a fight for an aimed shot (a body part, or the weapon in their hand); Space or END TURN ends your turn (outside a fight Space jumps).
 Fights are turn-based on a grid of hexes: click a hex to walk there (blue: you can still attack, amber: only
 the walk; shields show cover), W A S D move the view. `Mode` in the ini plays them without the grid
 (`Turns`) or in real time (`Action`, experimental).

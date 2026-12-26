@@ -274,10 +274,10 @@ def hud():
         m["HardcoreMode"].add(pic("fo1_back", "flag", -74, -11, 336, 44, f"<depth> -2 </depth> <alpha> {shown} </alpha>"))
         for n in needs: m["HardcoreMode"][n].set(font=2)
     # the called shot: Fallout 1's window, its lines lit by a lamp
-    AW, AH = 620, 420
-    lines = "".join(rect(f"IsoAimRow{i}", 56, 96 + i * 38, AW - 112, 34, pic("over", "led", 4, 7, 16, 16, "<alpha> 0 </alpha>") + text("part", 32, 3) + text("hit", AW - 124, 3, justify="right")) for i in range(6))
-    root.add(rect("IsoAimFo1", 0, 0, AW, AH, window("back", 0, 0, AW, AH, more="<depth> -6 </depth>") + window("glass", 38, 78, AW - 76, 260, "glass", "<depth> -3 </depth>")
-        + text("IsoAimTitle", AW // 2, 30, font=8, colour=PAINT, justify="center") + lines + text("IsoAimHint", AW // 2, 352, "Click outside to cancel", 3, PAINT, "center"), "<id> &noglow_branch; </id> <depth> 10 </depth> <visible> &false; </visible>"))
+    AW, AH = 620, 458
+    lines = "".join(rect(f"IsoAimRow{i}", 56, 96 + i * 38, AW - 112, 34, pic("over", "led", 4, 7, 16, 16, "<alpha> 0 </alpha>") + text("part", 32, 3) + text("hit", AW - 124, 3, justify="right")) for i in range(7))
+    root.add(rect("IsoAimFo1", 0, 0, AW, AH, window("back", 0, 0, AW, AH, more="<depth> -6 </depth>") + window("glass", 38, 78, AW - 76, 298, "glass", "<depth> -3 </depth>")
+        + text("IsoAimTitle", AW // 2, 30, font=8, colour=PAINT, justify="center") + lines + text("IsoAimHint", AW // 2, 390, "Click outside to cancel", 3, PAINT, "center"), "<id> &noglow_branch; </id> <depth> 10 </depth> <visible> &false; </visible>"))
     save(m, "main/hud_main_menu.xml")
 
 # ---- lists of items: a column of pictures, as Fallout 1's -----------------------------------------------

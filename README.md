@@ -1,6 +1,6 @@
 # Fallout 3 Isometric Mod
 
-Version 0.2.11, experimental. Plays Fallout 3 the way Fallout 1 and 2 played: a fixed top-down view at their own angle,
+Version 0.2.12, experimental. Plays Fallout 3 the way Fallout 1 and 2 played: a fixed top-down view at their own angle,
 turn-based fights with action points, and Fallout 3's own interface.
 
 **Project status:** I'm working on other projects too, but I keep patching this one as bugs are reported
@@ -12,6 +12,14 @@ and 13 major side quests. The opening (birth to the G.O.A.T.) and many remaining
 been played through end to end, and rough edges remain. If you run into tight clutter, awkward stairs,
 or elevated balcony switches, use the dedicated **1ST [F]** button on the HUD bar (or press **F**) to
 hop straight into First Person and right back. Keep a save from before you install it.
+
+## What's new in 0.2.12
+
+- **Aim at the weapon in their hand.** The aimed shot panel has a new row for it, as in V.A.T.S. (in the default hex fights; CheerfulOptimist's idea).
+  It is as hard to hit as the head. The hit does no harm to them, it wears the gun down, and a gun that breaks, or one hit
+  by a critical, drops out of their hand. A grenade or a mine goes off right there, so don't stand too close.
+- **Enemies with empty hands pull out another weapon** if they carry one, instead of coming at you with their fists.
+- If you use the optional Fallout 1 interface, update that file too: its aimed shot panel has the new row.
 
 ## What's new in 0.2.11
 
@@ -289,7 +297,7 @@ About the new Fallout 1 interface:
   you the points to attack, amber ones do not, and shields on the hex pointed at show what gives cover
   (low: half, high: full). Action points from Agility, walking 1 point a hex (a metre),
   attacks 2 to 6 points by weapon, a hit roll from skill and distance, armour class from unspent
-  points, aimed shots at body parts, bursts for automatic weapons, no shooting through walls. Followers and friendly
+  points, aimed shots at body parts or the weapon in hand, bursts for automatic weapons, no shooting through walls. Followers and friendly
   townsfolk take their own turns on your side. V.A.T.S. is switched off. `Mode` in `isometric.ini` (or
   "Fights" on the Mod Configuration Menu page) plays them without the grid, or in real time (experimental).
 - **Fallout 1's bottom bar in Fallout 3's HUD style.** The game's HUD gives way to one bar, drawn in the
@@ -362,7 +370,7 @@ is not running") a few seconds after a save loads. Check, in this order:
 | Right click twice on a thing | fire at it (a quest's machine, a generator) |
 | In a fight: left click a hex | walk there; the number on it is what it costs |
 | In a fight: left click an enemy | attack (the pointer turns into a red reticle, the chance to hit stands over the head); with fists or a blade you walk up first |
-| In a fight: right click an enemy | aimed shot: pick a body part |
+| In a fight: right click an enemy | aimed shot: pick a body part, or the weapon in their hand |
 | In a fight: W A S D | move the view |
 | In a fight: Space, or END TURN | end your turn |
 | INV / CHA / MAP on the bar, or Tab | the Pip-Boy's pages |
