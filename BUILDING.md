@@ -3,7 +3,7 @@
 This is the source of `isometric.dll`, the FOSE plugin in Fallout 3 Isometric Mod (Nexus Mods, Fallout 3,
 mod 27873), and of `isometric_nv.dll`, the xNVSE plugin in Fallout New Vegas Isometric Mod (the same mod for New Vegas
 and Tale of Two Wastelands). Each tag is the exact source of a release: `v0.1.6` and `v0.1.6.1` of Fallout 3
-Isometric Mod (`v0.1.6.2` on the branch `fallout3-0.1.6.x`), `v0.1.6.2-nv` of Fallout New Vegas Isometric Mod. For 0.1.6.5: `v0.1.6.5` is New Vegas, `v0.1.6.5-fo3` (branch `fallout3-0.1.6.x`) is Fallout 3. For 0.1.6.6 and 0.1.6.7 the same: `v0.1.6.6` and `v0.1.6.6-fo3`, `v0.1.6.7` and `v0.1.6.7-fo3`. From 0.2.0 on both games are built from the same tag. (`v0.2.2` was released for New Vegas only, `v0.2.4` for Fallout 3 only.)
+Isometric Mod (`v0.1.6.2` on the branch `fallout3-0.1.6.x`), `v0.1.6.2-nv` of Fallout New Vegas Isometric Mod. For 0.1.6.5: `v0.1.6.5` is New Vegas, `v0.1.6.5-fo3` (branch `fallout3-0.1.6.x`) is Fallout 3. For 0.1.6.6 and 0.1.6.7 the same: `v0.1.6.6` and `v0.1.6.6-fo3`, `v0.1.6.7` and `v0.1.6.7-fo3`. From 0.2.0 on both games are built from the same tag. (`v0.2.2` was released for New Vegas only, `v0.2.4` and `v0.2.6` for Fallout 3 only.)
 
 ## The plugin (isometric.dll)
 

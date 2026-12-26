@@ -50,6 +50,12 @@ float kACPerAP = 1;		// armour class for each action point the player leaves uns
 float kCoverPenalty = 40;	// tactics mode: off the chance for a target that is all but covered; half of it, half covered
 float kEnemyTurnSpeed = 1;	// game clock rate during enemy turns (console "sgtm"); 1 = normal (the default, user 2026-12-17), 2 = Fallout 1's quicker turns
 float g_spareAP = 0;		// AP the player left at the end of their last turn: armour until their next
+// Switching to first person (F / F8) stops the fight, and returning starts a fresh one; keeping the player's
+// remaining AP for the same living enemies in the same cell closes the free AP refill loophole (2026-12-24).
+static bool g_savedCombatAP = false;
+static float g_savedPlayerAP = 0, g_savedSpareAP = 0;
+static TESObjectCELL* g_savedCombatCell = nullptr;
+static std::set<UInt32> g_savedCombatFoes;
 const DWORD kTurnTimeoutMs = 8000;	// longest an NPC turn may last
 const DWORD kIdleMs = 2000;			// an NPC that neither moves nor acts for this long ends its turn
 const DWORD kOffscreenIdleMs = 600, kOffscreenTimeoutMs = 3000;	// the same for one the player cannot see
@@ -718,6 +724,26 @@ void StartCombat(bool playerFighting)
 		HoldFighter(r.second);
 	}
 	g_turns.Begin(list);
+	if (g_savedCombatAP)
+	{
+		bool sameFight = player->parentCell == g_savedCombatCell;
+		if (sameFight)
+		{
+			sameFight = false;
+			for (const auto& r : g_refs)
+				if (g_savedCombatFoes.count(r.first)) { sameFight = true; break; }
+		}
+		if (sameFight)
+		{
+			if (Combatant* p = g_turns.Find(player->refID))
+				p->ap = (std::min)(p->maxAP, g_savedPlayerAP);
+			g_spareAP = g_savedSpareAP;
+			Log("combat: resumed same fight; player AP kept at %.0f", g_savedPlayerAP);
+		}
+		g_savedCombatAP = false;
+		g_savedCombatFoes.clear();
+		g_savedCombatCell = nullptr;
+	}
 	g_currentId = 0;
 	g_enemyTurns = 0;
 	g_enemyEngaged = false;
@@ -1579,7 +1605,26 @@ void CombatTick()
 
 void CombatStop()
 {
+	g_wantAttack = false;
+	g_burstUntil = 0;
 	if (g_refs.empty()) return;
+	if (g_turns.Active())
+	{
+		TESObjectREFR* player = Player();
+		std::set<UInt32> livingFoes;
+		for (const Combatant& c : g_turns.All())
+			if (c.alive && g_foes.count(c.id)) livingFoes.insert(c.id);
+		Combatant* p = player ? g_turns.Find(player->refID) : nullptr;
+		if (p && !livingFoes.empty())
+		{
+			g_savedCombatAP = true;
+			g_savedPlayerAP = p->ap;
+			g_savedSpareAP = g_spareAP;
+			g_savedCombatCell = player->parentCell;
+			g_savedCombatFoes = std::move(livingFoes);
+			Log("combat: paused with %.0f AP left (%d living foe(s))", g_savedPlayerAP, (int)g_savedCombatFoes.size());
+		}
+	}
 	g_turns.End();
 	Sync();	// inactive: releases everyone and clears the fight
 }
@@ -1589,6 +1634,13 @@ void CombatStop()
 // tower, and being told to fight from another cell crashed the game at its turn (2026-11-25).
 void CombatLeftCell()
 {
+	TESObjectREFR* player = Player();
+	if (g_savedCombatAP && player && player->parentCell != g_savedCombatCell)
+	{
+		g_savedCombatAP = false;
+		g_savedCombatFoes.clear();
+		g_savedCombatCell = nullptr;
+	}
 	if (!g_turns.Active()) return;
 	Log("combat: the player left the fight's cell");
 	g_turns.End();
@@ -1597,6 +1649,9 @@ void CombatLeftCell()
 
 void CombatReset()
 {
+	g_savedCombatAP = false;
+	g_savedCombatFoes.clear();
+	g_savedCombatCell = nullptr;
 	g_loaded = true;
 	g_loadedAt = GetTickCount();
 	g_offSeen.clear();

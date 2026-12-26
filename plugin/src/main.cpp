@@ -367,6 +367,33 @@ void WalkPath(const std::vector<NavPoint>& way)
 	g_goal.active = g_goal.onMesh = g_goal.exact = true;
 }
 
+// Whether the character can walk from one point to the other in a straight line: ground all the way, no step up higher than
+// a curb, no drop, and nothing at knee height across the width of the body.
+static bool WalkableLine(TESObjectCELL* cell, const NavPoint& from, const NavPoint& to)
+{
+	const float kSample = 24, kStepUp = 24, kDrop = 60, kHalfBody = 24;
+	float dx = to.x - from.x, dy = to.y - from.y, length = hypotf(dx, dy);
+	if (!cell || length < 1) return false;
+	int samples = (int)ceilf(length / kSample);
+	float side[2] = { -dy / length * kHalfBody, dx / length * kHalfBody };
+	NavPoint at = from;
+	for (int i = 1; i <= samples; ++i)
+	{
+		NavPoint next = { from.x + dx * i / samples, from.y + dy * i / samples, at.z };
+		RayHit hit;
+		const float above[3] = { next.x, next.y, at.z + 45 }, below[3] = { next.x, next.y, at.z - kDrop };
+		if (!RayCast(cell, above, below, &hit) || hit.pos[2] - at.z > kStepUp) return false;
+		next.z = hit.pos[2];
+		for (int k = -1; k <= 1; ++k)
+		{
+			const float a[3] = { at.x + side[0] * k, at.y + side[1] * k, at.z + 45 }, b[3] = { next.x + side[0] * k, next.y + side[1] * k, next.z + 45 };
+			if (RayCast(cell, a, b, &hit)) return false;
+		}
+		at = next;
+	}
+	return fabsf(at.z - to.z) < 45;	// the same floor as the place asked for
+}
+
 static void SetGoal(PlayerCharacter* player, float x, float y, float z, TESObjectREFR* use, bool replan = false)
 {
 	if (!replan) { g_goal.avoid.clear(); g_goal.atShape = false; }
@@ -386,6 +413,21 @@ static void SetGoal(PlayerCharacter* player, float x, float y, float z, TESObjec
 	// Grayditch, 2026-12-03): the same route again, side-stepping, not a straight line into the rock.
 	if (!g_goal.onMesh && replan && !g_goal.avoid.empty() && mesh.numTris)
 		g_goal.onMesh = NavFindPath(mesh, start, end, g_goal.path, nullptr);
+	// The game's map often has no link across a curb, and a click on the other side of a street walked round the block
+	// or stopped short (CheerfulOptimist, 2026-12-25). A long way round loses to a straight line that can be walked.
+	// shortcut: only for places this near and only the whole line; a curb in the middle of a longer route still costs the way round.
+	if (g_goal.onMesh && !replan && !g_goal.path.empty())
+	{
+		float straight = hypotf(x - player->posX, y - player->posY), way = 0;
+		NavPoint at = start;
+		for (const NavPoint& p : g_goal.path) { way += hypotf(p.x - at.x, p.y - at.y); at = p; }
+		bool shortOf = hypotf(at.x - x, at.y - y) > 70;
+		if (straight < 1500 && (shortOf || way > straight * 1.5f + 100) && WalkableLine(player->parentCell, start, end))
+		{
+			Log("walk:   the way by the map is %.0f%s, the straight line %.0f: straight there", way, shortOf ? " and stops short" : "", straight);
+			g_goal.onMesh = false;
+		}
+	}
 	// Off the map and the place clicked in plain sight: straight there, as a player steers where there is
 	// no map at all (Anchorage's cliff path, 3500 units with none). The route by the nearest mesh is for
 	// when the line is blocked. In sight = nothing in the collision world between at knee height.
@@ -1488,11 +1530,9 @@ void FigureTurn()
 	*(UInt8*)G(0x01075A0A, 0x011D890A) = 1;
 }
 
-static void KeepForward();
 static void __fastcall CameraNodeUpdateHook(UInt8* node, void*, void* updateData)
 {
 	g_cameraNode = node;
-	KeepForward();
 	ActionsFrame();
 	CombatFrame();
 	if (g_iso)
@@ -1947,13 +1987,39 @@ __declspec(naked) static void PickBoundsHookNV()
 // QueueUIMessage (0x0061B850; cdecl: text, emotion, icon path, sound, seconds). While the mode is on
 // the text goes to the bar's log and the corner box is not shown. The function starts with
 // "push -1 / push 0x00C80228" (7 bytes), which the hook repeats before going on at 0x0061B857.
-static bool __cdecl OnUIMessage(const char* text)
+#ifdef GAME_NV
+// lStewieAl's Tweaks (bRemoveDeadNPCCrippleCriticalMessages = 1) calls QueueUIMessage (0x007052F0) and then
+// walks HUDMainMenu->queuedMessages (+0x18C) to its tail node to tag msg+0x414 = actor->refID and msg+0x410 = 1
+// (RemoveDeadCrippleCriticalMessages.cpp:86). Swallowing the call without adding a node leaves ecx == 0 when the
+// queue is empty and crashes at +0x414 (CheerfulOptimist, 2026-12-24). Detect that caller right after its call
+// instruction, log the text to our bar, and let QueueUIMessage enqueue a silent zero-duration node.
+static bool IsStewieCrippleMsgCaller(const void* caller)
 {
+	static const UInt8 kSig[12] = { 0x8B, 0x86, 0x90, 0x01, 0x00, 0x00, 0x8D, 0x8E, 0x8C, 0x01, 0x00, 0x00 };
+	return caller && !IsBadReadPtr(caller, sizeof kSig) && !memcmp(caller, kSig, sizeof kSig);
+}
+#endif
+
+static bool __cdecl OnUIMessage(UInt32* args, const void* caller)
+{
+	const char* text = (const char*)args[0];
 	if (!g_iso || !text || !text[0] || IsBadReadPtr(text, 1)) return false;
 	Log("message: %.120s", text);
 	if (!strncmp(text, "To enter V", 10)) return true;	// the game's tip for a key the mode has switched off
 	if (g_flatPipboy) return false;	// a page hides the bar: the game shows it in its corner, over the page
 	HudLog(text);
+#ifdef GAME_NV
+	if (IsStewieCrippleMsgCaller(caller))
+	{
+		args[0] = (UInt32)" ";
+		args[2] = 0;	// no icon
+		args[3] = 0;	// no sound
+		args[4] = 0;	// 0.0f seconds
+		return false;
+	}
+#else
+	(void)caller;
+#endif
 	return true;
 }
 
@@ -1962,10 +2028,12 @@ __declspec(naked) static void UIMessageHook()
 	__asm
 	{
 		pushad
-		mov eax, [esp + 0x24]	// the text: first argument, past the saved registers and the return address
+		mov eax, [esp + 0x20]	// caller return address, past the saved registers
+		push eax
+		lea eax, [esp + 0x28]	// &args[0] (text), past the saved registers, return address, and pushed caller
 		push eax
 		call OnUIMessage
-		add esp, 4
+		add esp, 8
 		test al, al
 		popad					// leaves the flags alone
 		jnz swallow
@@ -2565,17 +2633,19 @@ static void DrawFoeArrows(IDirect3DDevice9* d)
 // scripted scenes go wrong (the opening's scenes, full screen on a 240 Hz screen with vsync on, 2026-12-16).
 // Each frame waits here, before it is shown, until its time has come.
 static UInt32 g_framesShown = 0;	// for "!fps"
+static void KeepForward();
 static HRESULT __stdcall PresentHook(IDirect3DDevice9* d, const RECT* fromRect, const RECT* toRect, HWND window, const RGNDATA* dirty)
 {
 	++g_framesShown;
 	DrawFoeArrows(d);
+	KeepForward();
 	static LARGE_INTEGER freq, first, next;
 	static int frames = 0;
 	LARGE_INTEGER now;
 	QueryPerformanceCounter(&now);
 	if (!freq.QuadPart) { QueryPerformanceFrequency(&freq); timeBeginPeriod(1); first = next = now; }
 	// Once, ten seconds in at 60: the rate the game ran at (158 uncapped on the 240 Hz screen, at the main menu).
-	if (++frames == 600) Log("frames: %.0f a second (cap %d)", 599.0 * freq.QuadPart / (now.QuadPart - first.QuadPart), g_maxFps);
+	if (++frames == 600) Log("frames: %.0f a second (cap %d), thread %lu", 599.0 * freq.QuadPart / (now.QuadPart - first.QuadPart), g_maxFps, GetCurrentThreadId());
 	if (g_maxFps > 0)
 	{
 		next.QuadPart += freq.QuadPart / g_maxFps;
@@ -3121,13 +3191,15 @@ static bool g_jumpBlocked = true;
 static bool g_attackOnRelease = false;	// Attack is given back once the left button is up (the 1ST click would fire)
 static bool g_firstOnRelease = false;	// first person is asked for once more when F is up
 static bool g_forwardHeld = false;
-// Every frame. Animated Sprinting (Nexus fallout3/27716) lets go of W in every script tick that finds Forward down,
+// Every frame, at its end (Present): not in the camera hook, inside the scene's update, and not in the tick, which misses
+// frames (four walks in the Super-Duper Mart with that mod: 6.1 s each, 7.7 from the tick, 2026-12-25).
+// Animated Sprinting (Nexus fallout3/27716) lets go of W in every script tick that finds Forward down,
 // and a walk stood still after five units (CheerfulOptimist, 2026-12-23). A tap counts at the next poll whatever is let
 // go of before it. Always, without looking whether the key is up: reading the keyboard, asking for the window in front
 // and pressing a key together made Microsoft's scanner call the dll Wacatac.B!ml (VirusTotal, 2026-12-23).
 static void KeepForward()
 {
-	if (g_forwardHeld && !MenuMode()) RunConsoleLine("TapKey 17");
+	if (g_iso && g_forwardHeld && !MenuMode()) RunConsoleLine("TapKey 17");
 }
 static void* g_setupCell = nullptr;	// the cell the camera and light are currently set up for
 // Interior lighting data we changed, with the original values. A cell has its own block (+0x44) and
@@ -3741,6 +3813,7 @@ static void IsoOff(PlayerCharacter* player)
 	LightCards(nullptr);
 	RoofCut(false);
 	g_wantForward = false;
+	g_actionStance = g_actionFire = false;
 	if (g_forwardHeld)
 	{
 		g_forwardHeld = false;

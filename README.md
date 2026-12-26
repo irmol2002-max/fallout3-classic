@@ -1,6 +1,6 @@
 # Fallout 3 Isometric Mod
 
-Version 0.2.5, experimental. Plays Fallout 3 the way Fallout 1 and 2 played: a fixed top-down view at their own angle,
+Version 0.2.6, experimental. Plays Fallout 3 the way Fallout 1 and 2 played: a fixed top-down view at their own angle,
 turn-based fights with action points, and Fallout 3's own interface.
 
 **Project status:** I'm working on other projects too, but I keep patching this one as bugs are reported
@@ -12,6 +12,14 @@ and 13 major side quests. The opening (birth to the G.O.A.T.) and many remaining
 been played through end to end, and rough edges remain. If you run into tight clutter, awkward stairs,
 or elevated balcony switches, use the dedicated **1ST [F]** button on the HUD bar (or press **F**) to
 hop straight into First Person and right back. Keep a save from before you install it.
+
+## What's new in 0.2.6
+
+- **Click-to-walk crosses curbs and small steps.** Where the game's own path map has no link across one, the character
+  used to walk a long way round, or stop short (CheerfulOptimist's report). When the straight line can be walked, it is.
+- Fixed: going to first person and back in the middle of a fight filled your action points up again.
+- Burst weapons should no longer fire single shots after you went to first person and back in a fight (a report on Nexus):
+  the switch lets go of the trigger now.
 
 ## What's new in 0.2.5
 
