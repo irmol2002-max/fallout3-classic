@@ -181,6 +181,9 @@ int tactics_test()
 	all = { man(0, 700, 450, false), man(1, 560, 450, false) };
 	all[1].blast = true;
 	CHECK(play(all, 1) == 1 && Flat(all[0].at, all[1].at) > 5 * kHex);	// steps back before it throws
+	all = { man(0, 1000, 450, false), man(1, 300, 450, false) };
+	all[1].reach = 600;
+	CHECK(play(all, 1) >= 1 && Flat(all[0].at, all[1].at) <= 600);	// too far to throw: nearer first
 	all = { man(0, 700, 450, false), man(1, 630, 450, false) };
 	all[1].timid = true; all[1].health = 10;
 	far = Flat(all[0].at, all[1].at);

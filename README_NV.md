@@ -1,6 +1,6 @@
 # Fallout New Vegas Isometric Mod
 
-Version 0.2.5, experimental, for New Vegas and for Tale of Two Wastelands.
+Version 0.2.7, experimental, for New Vegas and for Tale of Two Wastelands.
 Plays Fallout: New Vegas the way Fallout 1 and 2 played: a fixed top-down view at their own angle,
 turn-based fights with action points, and the game's own interface. It is the same mod as the Fallout 3
 Isometric Mod, built for New Vegas.
@@ -16,10 +16,28 @@ tag skills, traits), crafting, Caravan, blackjack, roulette, a slot machine and 
 hardcore mode and the add-ons (Dead Money, Honest Hearts, Old World Blues, Lonesome Road). **Tale of Two Wastelands:** tried in Megaton and Springvale (camera,
 roof cut, bar, minimap); a new game from Vault 101 not tried yet. Keep a save from before you install it.
 
-## What's new in 0.2.5
+## What's new in 0.2.7
 
-0.2.5 is on GitHub only for now (https://github.com/irmol2002-max/fallout3-classic/releases/tag/v0.2.5): BitDefender
-flags its dll, and 0.2.3 on Nexus as well since 24 December, which looks like a false positive. The release page has the details.
+- **Fixed a crash at the end of your turn,** most often after loading a save made in the middle of a fight
+  (CheerfulOptimist's report). An enemy with an empty gun set it off.
+- **Aimed shots hit the body part you pick.** Many shots that hit used to count as leg hits, head shots too
+  (CheerfulOptimist's report). A shot to the head does its double damage now.
+- **Grenades go off at the enemy you throw them at,** near, far, uphill and downhill. Some throws were too weak, and
+  grenades flew right through people (CheerfulOptimist's report). An enemy out of reach is marked "too far to throw".
+- **Bursts at arm's length do their full damage.** With the enemy right in front of you, only the first round counted.
+- Fixed: with the optional Fallout 1 interface, a talk under a roof or indoors with someone who has no talking head showed an
+  empty white or black picture. It shows the two of you now.
+- Fixed: with the optional Fallout 1 interface, you could not see what a body or container holds until you pointed at it
+  (Catmole's report).
+- Fixed: a crash on a critical hit with lStewieAl's Tweaks installed, so in Tale of Two Wastelands setups too.
+- Click-to-walk crosses curbs and small steps where it used to take a long way round.
+- Fixed: going to first person and back in the middle of a fight filled your action points up again.
+- There is no 0.2.6 for New Vegas: that one was for Fallout 3 only.
+
+0.2.7 is on GitHub only for now (https://github.com/irmol2002-max/fallout3-classic/releases/tag/v0.2.7): BitDefender and
+Microsoft Defender flag its dll, which looks like a false positive. Nexus and ModDB stay at 0.2.3. The release page has the details.
+
+## What's new in 0.2.5
 
 - Fixed: with the LOD Flicker Fix mod installed, ceilings, roofs and walls stood between you and the camera, and the
   combat grid was drawn over walls. The ceiling cut and the see-through walls work together with that mod now

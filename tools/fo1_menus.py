@@ -228,7 +228,7 @@ def save(menu, name):
         if t.name.lower().endswith("_background") and (t.get("alpha") or "").strip() == "0": t.set(filename=f"{ART}\\none.dds")	# the game fades it in again
         if t.tag == "text" and t.get("red") is None: t.paint(GREEN)
         elif t.tag == "image" and "Isometric" not in (t.get("filename") or "") and "nosystemcolor" not in own: t.paint(GREEN)
-        elif own and "nosystemcolor" not in own: t.paint(GREEN) if t.tag == "nif" else t.set(systemcolor="&nosystemcolor;")	# nif: the ring of breath left
+        elif own and "nosystemcolor" not in own: t.paint(GREEN)	# a box as well: what another mod hangs in it takes its colour from it (FO3MCM's whole page was black)
     path = os.path.join(OUT, name)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="cp1252", newline="\r\n") as f:

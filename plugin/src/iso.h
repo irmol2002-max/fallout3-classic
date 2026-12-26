@@ -94,7 +94,7 @@ void TacPan(float across, float upward);	// the walking keys move the view in a 
 void TacFocus(float at[2]);	// every frame: where the view's middle goes, given the player's place
 TESObjectREFR* TacShooter();	// whose attack is being played, and at whom: that one's shots are steered; null = nobody's
 TESObjectREFR* TacShotAt();
-bool TacLob(void* projectile, const float* from, float* aim);	// in such an attack: where to aim one that falls on its way; false when it flies straight
+bool TacLob(TESObjectREFR* thrower, TESObjectREFR* target, void* projectile, const float* from, float* aim);	// where to aim one that falls on its way; false when it flies straight
 struct FloorVertex { float p[3]; DWORD colour; };
 const std::vector<FloorVertex>& TacTiles();	// triangles lying in the world, for the picture
 struct TacBar { POINT at; float part; bool foe, acting; };
@@ -154,6 +154,7 @@ bool CombatAimPanel(std::string* title, std::vector<std::pair<std::string, int>>
 void CombatAimChoose(int row);	// a body part in the panel was clicked: fire at it
 void CombatAimCancel();
 bool CombatAimPoint(float out[3]);	// the bone the player's current shot is aimed at; false = aim at the body
+int CombatAimPart();	// that body part's slot (0 torso, 1 head, ...); -1 = the body
 UInt8* SceneNode(TESObjectREFR* ref);	// ray.cpp: a reference's root scene node
 UInt8* FindBone(UInt8* obj, const char* name, int depth = 0);	// ray.cpp: a named node under obj; null if none
 void TalkTick();	// talk.cpp, timer tick: finds the major character the player is talking to

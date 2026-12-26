@@ -1027,6 +1027,13 @@ void CombatAimChoose(int row)
 
 void CombatAimCancel() { g_aimTarget = nullptr; }
 
+int CombatAimPart()	// its slot in the body part data; -1 = aimed at the body
+{
+	for (int type = 0; type < 15 && !g_aimNode.empty() && g_playerTarget; ++type)
+		if (const char* node = PartNode(g_playerTarget, type)) if (g_aimNode == node) return type;
+	return -1;
+}
+
 bool CombatAimPoint(float out[3])
 {
 	if (g_aimNode.empty() || !g_playerTarget) return false;

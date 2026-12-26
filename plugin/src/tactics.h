@@ -269,6 +269,7 @@ struct Fighter
 	bool alive, melee, still, timid;	// still: cannot walk (a turret); timid: runs when badly hurt
 	float ap, attackCost, damage, skill, armour, health, maxHealth;
 	bool blast;			// throws or launches what blows up: not at arm's length
+	float reach = 1e9f;	// how far it throws
 };
 const float kBesideShows = 0.5f;	// of someone on the next hex at least this much shows, whatever a door post hides
 const int kLongShot = 20;	// percent: below it, one who can walk goes nearer instead
@@ -318,7 +319,7 @@ Decision Think(const Board& b, std::vector<char> taken, const std::vector<Fighte
 			if (!foe.alive || foe.team == me.team) continue;
 			nearest = (std::min)(nearest, Flat(at, foe.at));
 			int beside = Beside(b, node, at, foe);
-			if (attacks > 0 && (!me.melee || beside == 2 || (beside && sight(at, foe.at) > 0)) && (!me.blast || Flat(at, foe.at) > kHex * 5))
+			if (attacks > 0 && (!me.melee || beside == 2 || (beside && sight(at, foe.at) > 0)) && (!me.blast || Flat(at, foe.at) > kHex * 5) && Flat(at, foe.at) <= me.reach)
 			{
 				int chance = HitChance(rules, me.skill, Flat(at, foe.at) / kHex, me.melee ? 1 : (std::max)(sight(at, foe.at), beside == 2 ? kBesideShows : 0), foe.armour, 0, me.melee);
 				if (chance < kLongShot && !me.still) { if (node == me.node && chance > 0) longShot = (int)i; }	// nearer first, while there is a way

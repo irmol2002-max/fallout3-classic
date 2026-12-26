@@ -725,7 +725,8 @@ void HudTick(const std::string& status)
 		|| MenuVisible(kMenuType_LevelUp) || MenuVisible(kMenuType_CharGen)	// CharGen: Intense Training's attribute page
 		// and these fill the screen with the HUD left on: the ring lay on the Overseer's terminal (2026-11-24)
 		|| MenuVisible(kMenuType_Computers) || MenuVisible(kMenuType_Hacking) || MenuVisible(kMenuType_LockPick) || MenuVisible(kMenuType_Book)
-		|| MenuVisible(kMenuType_RaceSex);	// the face editor (Pinkerton's surgery)
+		|| MenuVisible(kMenuType_RaceSex)	// the face editor (Pinkerton's surgery)
+		|| MenuVisible(1037);	// FO3MCM's page (mcm.xml's class): its help text lay on the bar
 #ifdef GAME_NV
 	// its own: a weapon's mods, then companion wheel, trait, crafting, slot machine, blackjack, roulette, caravan, traits (their numbers lay on the bar)
 	talking |= MenuVisible(kMenuType_ItemMod);

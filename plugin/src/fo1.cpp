@@ -492,8 +492,8 @@ void Fo1Tick()
 {
 	if (MenuVisible(kMenuType_Inventory)) InventoryTick();
 	if (MenuVisible(kMenuType_Stats)) StatsTick();
-	if (MenuVisible(kMenuType_Container)) ListsTick(kMenuType_Container, "CM_Items_InventoryList", "CM_Container_InventoryList", 0xE8, "CM_Fo1");
-	if (MenuVisible(kMenuType_Barter)) ListsTick(kMenuType_Barter, "BM_Items_InventoryList", "BM_Container_InventoryList", 0x10C, "BM_Fo1");
+	if (MenuVisible(kMenuType_Container)) ListsTick(kMenuType_Container, "CM_Items_InventoryList", "CM_Container_InventoryList", G(0xE8, 0xF8), "CM_Fo1");
+	if (MenuVisible(kMenuType_Barter)) ListsTick(kMenuType_Barter, "BM_Items_InventoryList", "BM_Container_InventoryList", G(0x10C, 0x120), "BM_Fo1");
 	auto tile = [](UInt32 type, const char* name) -> Tile*
 	{
 		Menu* menu = MenuVisible(type) ? (Menu*)InterfaceManager::GetMenuByType(type) : nullptr;

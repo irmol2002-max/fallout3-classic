@@ -414,18 +414,37 @@ static void SetGoal(PlayerCharacter* player, float x, float y, float z, TESObjec
 	if (!g_goal.onMesh && replan && !g_goal.avoid.empty() && mesh.numTris)
 		g_goal.onMesh = NavFindPath(mesh, start, end, g_goal.path, nullptr);
 	// The game's map often has no link across a curb, and a click on the other side of a street walked round the block
-	// or stopped short (CheerfulOptimist, 2026-12-25). A long way round loses to a straight line that can be walked.
-	// shortcut: only for places this near and only the whole line; a curb in the middle of a longer route still costs the way round.
+	// or stopped short (CheerfulOptimist, 2026-12-25). A way round loses to a straight line that can be walked, from here
+	// or from a place further on along the way (the Super-Duper Mart's left door has such a curb 1000 long before it).
 	if (g_goal.onMesh && !replan && !g_goal.path.empty())
 	{
-		float straight = hypotf(x - player->posX, y - player->posY), way = 0;
-		NavPoint at = start;
-		for (const NavPoint& p : g_goal.path) { way += hypotf(p.x - at.x, p.y - at.y); at = p; }
-		bool shortOf = hypotf(at.x - x, at.y - y) > 70;
-		if (straight < 1500 && (shortOf || way > straight * 1.5f + 100) && WalkableLine(player->parentCell, start, end))
+		auto apart = [](const NavPoint& a, const NavPoint& b) { return hypotf(a.x - b.x, a.y - b.y); };
+		std::vector<NavPoint> way = { start };
+		way.insert(way.end(), g_goal.path.begin(), g_goal.path.end());
+		float left = 0;
+		for (size_t i = 1; i < way.size(); ++i) left += apart(way[i - 1], way[i]);
+		bool shortOf = apart(way.back(), end) > 70, cut = false;
+		int tries = 0;	// a line of 1500 is some 250 rays
+		for (size_t i = 1; i < way.size() && !cut; ++i)
 		{
-			Log("walk:   the way by the map is %.0f%s, the straight line %.0f: straight there", way, shortOf ? " and stops short" : "", straight);
-			g_goal.onMesh = false;
+			float leg = apart(way[i - 1], way[i]);
+			for (float gone = 0; (gone == 0 || gone < leg) && !cut && tries < 8; gone += 200)
+			{
+				float k = leg > 0 ? gone / leg : 0;
+				NavPoint from = { way[i - 1].x + (way[i].x - way[i - 1].x) * k, way[i - 1].y + (way[i].y - way[i - 1].y) * k, way[i - 1].z + (way[i].z - way[i - 1].z) * k };
+				float straight = apart(from, end), rest = left - gone;
+				if (straight > 1500 || !(shortOf || rest > straight * 1.2f + 60)) continue;
+				++tries;
+				// A thing is walked up to, not into: a door's own leaf would stop the line.
+				float keep = use && straight > 0 ? (std::max)(0.0f, straight - kUseDistance * 0.7f) / straight : 1;
+				if (!WalkableLine(player->parentCell, from, { from.x + (end.x - from.x) * keep, from.y + (end.y - from.y) * keep, end.z })) continue;
+				Log("walk:   the way by the map is %.0f from (%.0f %.0f)%s, the straight line %.0f: straight there", rest, from.x, from.y, shortOf ? " and stops short" : "", straight);
+				g_goal.path.assign(way.begin() + 1, way.begin() + i);
+				if (gone > 0) g_goal.path.push_back(from);
+				g_goal.path.push_back(end);
+				cut = true;
+			}
+			left -= leg;
 		}
 	}
 	// Off the map and the place clicked in plain sight: straight there, as a player steers where there is
@@ -2232,8 +2251,9 @@ void IsoRingWanted(bool player, float reach)
 }
 
 // "World z <= top" for the isometric camera as a clip plane. With shaders D3D wants it in clip space; for a parallel
-// projection a world point is cam + right*x + up*(yc*halfHeight) + dir*(near + zc*(far-near)), so it is a plane in
-// (yc, zc) only (right has no z). Reversed, zc is 1 less the depth.
+// projection a world point is cam + right*x + up*(middle + yc*halfHeight) + dir*(near + zc*(far-near)), so it is a plane in
+// (yc, zc) only (right has no z). The middle is 0 but on the talking screen, whose picture is moved up into the tube: left
+// out, the cut took the ground too, and the tube was white (user, 2026-12-25). Reversed, zc is 1 less the depth.
 static void CutPlane(float top, float plane[4])
 {
 	const RingCamera& c = g_ringCam;
@@ -2241,7 +2261,7 @@ static void CutPlane(float top, float plane[4])
 	plane[0] = 0;
 	plane[1] = -c.up[2] * (f.top - f.bottom) / 2;
 	plane[2] = -c.dir[2] * (f.farPlane - f.nearPlane);
-	plane[3] = top - c.pos[2] - c.dir[2] * f.nearPlane;
+	plane[3] = top - c.pos[2] - c.up[2] * (f.top + f.bottom) / 2 - c.dir[2] * f.nearPlane;
 	if (g_depthReversed) { plane[3] += plane[2]; plane[2] = -plane[2]; }
 }
 
@@ -2850,12 +2870,14 @@ TESObjectREFR* g_playerTarget = nullptr;	// set by the combat code; null = leave
 typedef void* (__cdecl* CreateProjectile_t)(UInt32, UInt32, UInt32, UInt32, float, float, float, float, float,
 	UInt32, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32);
 static bool g_steerShot = false;	// the projectile being created is the player's, to be steered at g_shotAim
+static bool g_atMuzzle = false;	// it was moved to the muzzle, and counted there
 static float g_shotAim[3];
 
 static void __fastcall MuzzleAimHook(TESObjectREFR* projectile)
 {
 	((void (__fastcall*)(TESObjectREFR*))G(0x007CA1C0, 0x009BD860))(projectile);
 	if (!g_steerShot) return;
+	g_atMuzzle = true;
 	float dx = g_shotAim[0] - projectile->posX, dy = g_shotAim[1] - projectile->posY, dz = g_shotAim[2] - projectile->posZ;
 	static int shown = 0;
 	if (shown++ < 12) Log("    muzzle (%.0f %.0f %.0f), to the aim point %.0f across %.0f up", projectile->posX, projectile->posY, projectile->posZ, sqrtf(dx * dx + dy * dy), dz);
@@ -2872,6 +2894,43 @@ static void __fastcall MuzzleAimHook(TESObjectREFR* projectile)
 	}
 }
 
+// Where a round rolled a hit strikes. When its ray meets something else first the game still counts it as the target's
+// ("always hit"), but at the target's feet, and the bone nearest to that says which body part: a leg, for head shots too
+// (CheerfulOptimist: "blows off a leg", 2026-12-24). It asks for the target's place there (Projectile::AddImpact), and
+// gets the point the round was aimed at; and an aimed shot's body part is the one picked (the head's bone lies at the
+// neck, and the torso's was nearer).
+static struct { TESObjectREFR* target; float at[3]; int part; DWORD when; } g_rolledHit;
+static bool RolledHit(TESObjectREFR* target) { return target == g_rolledHit.target && GetTickCount() - g_rolledHit.when < 5000; }
+static const float* __fastcall HitPlaceHook(TESObjectREFR* target) { return RolledHit(target) ? g_rolledHit.at : &target->posX; }
+static int __fastcall HitPartHook(TESObjectREFR* target, void*, void* bone)
+{
+	if (RolledHit(target) && g_rolledHit.part >= 0) return g_rolledHit.part;
+	return ((int (__thiscall*)(void*, void*))G(0x006F8E30, 0x008B3EF0))(target, bone);	// Actor::GetDamageLocation
+}
+
+// A throw the roll calls a hit goes off at the one it is meant for. Outside V.A.T.S. the game lets a grenade pass through
+// people and roll on (809 away for a raider at 703, and 1328 when it stopped, 2026-12-25); in V.A.T.S. it cuts the fuse
+// short on touching the target (GrenadeProjectile::ReportCollision, 0x007C22A0), and so does this.
+static struct { TESObjectREFR* ref; UInt32 id, target; float was[3]; } g_lob;
+static void LobTick()
+{
+	if (!g_lob.ref) return;
+	TESObjectREFR* target = (TESObjectREFR*)LookupFormByID(g_lob.target);
+	UInt8* node = LookupFormByID(g_lob.id) == g_lob.ref && !(g_lob.ref->flags & 0x20) && target ? SceneNode(target) : nullptr;
+	float* body = node ? *(float**)(node + 0x20) : nullptr;	// the bounding sphere: middle, radius
+	if (!body) { g_lob.ref = nullptr; return; }
+	const float now[3] = { g_lob.ref->posX, g_lob.ref->posY, g_lob.ref->posZ };
+	float step[3], along = 0, length = 0, apart = 0;	// the nearest it came since the last frame: it flies 20 to 80 in one
+	for (int i = 0; i < 3; ++i) { step[i] = now[i] - g_lob.was[i]; along += (body[i] - g_lob.was[i]) * step[i]; length += step[i] * step[i]; }
+	along = length > 0 ? (std::min)(1.0f, (std::max)(0.0f, along / length)) : 0;
+	for (int i = 0; i < 3; ++i) { float d = body[i] - g_lob.was[i] - along * step[i]; apart += d * d; }
+	memcpy(g_lob.was, now, sizeof now);
+	float& fuse = *(float*)((UInt8*)g_lob.ref + G(0xDC, 0xE4)), reach = (std::max)(70.0f, body[3]);
+	if (apart > reach * reach) return;
+	if (fuse > 0.01f) { Log("  the grenade reached %08X: fuse %.1f cut short", g_lob.target, fuse); fuse = 0.01f; }
+	g_lob.ref = nullptr;
+}
+
 static void* __cdecl CreateProjectileHook(UInt32 form, UInt32 shooter, UInt32 a2, UInt32 a3, float x, float y, float z,
 	float heading, float pitch, UInt32 a9, UInt32 a10, UInt32 a11, UInt32 a12, UInt32 a13, UInt32 a14, UInt32 a15)
 {
@@ -2882,6 +2941,8 @@ static void* __cdecl CreateProjectileHook(UInt32 form, UInt32 shooter, UInt32 a2
 	bool level = me && !mine && g_actionMode;	// action mode with nobody locked: along the pointer's line
 	static TESObjectREFR* loggedFor = nullptr;	// the shot log starts again for each new target
 	if (mine && target != loggedFor) { loggedFor = target; logged = 0; }
+	bool falls = false;	// thrown or lobbed, not shot
+	float lobbed[3], strikes[3];	// strikes: the point meant, whatever way the round takes there (New Vegas's 10mm falls a little too)
 	if (mine)
 	{
 		g_shotAim[0] = target->posX;
@@ -2908,7 +2969,8 @@ static void* __cdecl CreateProjectileHook(UInt32 form, UInt32 shooter, UInt32 a2
 		if (spine) memcpy(g_shotAim, spine + 0x8C, 12);
 		bool aimed = me && CombatAimPoint(g_shotAim);	// an aimed shot: at the body part's bone
 		const float muzzle[3] = { x, y, z };
-		if (me) TacLob((void*)form, muzzle, g_shotAim);
+		memcpy(strikes, g_shotAim, sizeof strikes);
+		falls = TacLob((TESObjectREFR*)shooter, target, (void*)form, muzzle, me ? g_shotAim : lobbed);
 		if (logged < 12)
 		{
 			TESObjectREFR* from = (TESObjectREFR*)shooter;
@@ -2930,6 +2992,7 @@ static void* __cdecl CreateProjectileHook(UInt32 form, UInt32 shooter, UInt32 a2
 		pitch -= lift;
 	}
 	g_steerShot = mine || level;
+	g_atMuzzle = false;
 	if (me && g_actionMode) ++g_actionShots;
 	// A round the roll calls a hit, at a person or creature, goes the way V.A.T.S. sends its hits: arg 10 the
 	// target, arg 11 "always hit" (as Fire, 0x004BE1A0, passes them), so the first thing its ray meets counts
@@ -2939,6 +3002,7 @@ static void* __cdecl CreateProjectileHook(UInt32 form, UInt32 shooter, UInt32 a2
 	{
 		a10 = (UInt32)target;
 		a11 = 1;
+		g_rolledHit = { target, { strikes[0], strikes[1], strikes[2] }, me ? CombatAimPart() : -1, GetTickCount() };
 	}
 	if (mine && !me)
 	{
@@ -2948,7 +3012,17 @@ static void* __cdecl CreateProjectileHook(UInt32 form, UInt32 shooter, UInt32 a2
 		if (*(float*)(form + 0x64) > 0) pitch -= lift;	// the projectile's gravity: a grenade keeps the arc the game threw it in
 		else pitch = -atan2f(dz, sqrtf(dx * dx + dy * dy)) - lift;
 	}
+	// The player's throw is as strong as the button was held long (591 a second for the grenade's 1200, and it fell 160 short of
+	// a raider at 422); the aim point is worked out for a full one. So a full one it is.
+	float* held = (float*)((UInt8*)PlayerCharacter::GetSingleton() + G(0x68C, 0x730)), was = *held;	// the release timer
+	if (me && falls) *held = 10;
 	void* projectile = ((CreateProjectile_t)G(0x007C9D80, 0x009BCA60))(form, shooter, a2, a3, x, y, z, heading, pitch, a9, a10, a11, a12, a13, a14, a15);
+	*held = was;
+	// With somebody between the player's eyes and the muzzle (at arm's length) the game skips the muzzle step: the round strikes
+	// at once. Not counted, five of a burst's six rounds were dropped as not rolled (2026-12-25).
+	float unused;
+	if (me && mine && !g_atMuzzle && !g_actionMode) CombatShotDeflection(&unused);
+	if (falls && (a11 & 0xFF) && projectile) g_lob = { (TESObjectREFR*)projectile, ((TESObjectREFR*)projectile)->refID, target->refID, { x, y, z } };
 	g_steerShot = false;
 	if (mine && projectile && logged++ < 12)
 	{
@@ -3002,6 +3076,14 @@ static void InstallProjectileHook()
 	}
 	WriteRelCall(G(0x004BF017, 0x005245BD), (UInt32)CreateProjectileHook);
 	WriteRelCall(G(0x007CDCA4, 0x009BDE43), (UInt32)MuzzleAimHook);
+	static const UInt8 place[] = { 0x8B, 0x82, 0xF4, 0x01, 0x00, 0x00, 0xFF, 0xD0 };	// mov eax, [edx+1F4]; call eax: the target's GetPos
+	const UInt32 at = G(0x007CAA84, 0x009BF692), parts[] = { G(0x007CAB75, 0x009BF7A8), G(0x007CAC89, 0x009BF900) };
+	bool same = !memcmp((void*)at, place, sizeof place);
+	for (UInt32 p : parts) same = same && *(UInt8*)p == 0xE8 && p + 5 + *(SInt32*)(p + 1) == G(0x006F8E30, 0x008B3EF0);
+	if (!same) { Log("hit place hook NOT installed: unexpected code at %08X", at); return; }
+	WriteRelCall(at, (UInt32)HitPlaceHook);
+	for (UInt32 p : parts) WriteRelCall(p, (UInt32)HitPartHook);
+	SafeWrite8(at + 5, 0x90); SafeWrite8(at + 6, 0x90); SafeWrite8(at + 7, 0x90);
 }
 
 // ---- actors in the player's cell (spike S4) ----------------------------------
@@ -5064,6 +5146,7 @@ static void Tick()
 	static HeldSetting idleCamera("bDisableAutoVanityMode:General", 1);
 	idleCamera.Hold(g_iso);
 	CombatTick();
+	LobTick();
 	ExploreTick();
 	MinimapTick();
 	WatchConfig();

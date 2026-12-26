@@ -119,10 +119,9 @@ static void __fastcall TacMoverHook(UInt8* mover, void*, float dt)
 
 // A grenade or a mini nuke falls on its way: true, and the point above the target that the game's own fighters throw at
 // (CombatUtilities::GetProjectedPointForTarget; the projectile's gravity at +0x64, its speed at +0x68).
-bool TacLob(void* projectile, const float* from, float* aim)
+bool TacLob(TESObjectREFR* thrower, TESObjectREFR* target, void* projectile, const float* from, float* aim)
 {
-	TESObjectREFR* thrower = TacShooter(), *target = thrower ? TacShotAt() : nullptr;
-	if (!target || !projectile || *(float*)((UInt8*)projectile + 0x64) <= 0) return false;
+	if (!projectile || *(float*)((UInt8*)projectile + 0x64) <= 0) return false;
 	((float* (__cdecl*)(float*, TESObjectREFR*, TESObjectREFR*, const float*, void*, float, UInt32))G(0x007B9E10, 0x009A8BF0))(aim, thrower, target, from, projectile, *(float*)((UInt8*)projectile + 0x68), 0);
 	return true;
 }
@@ -145,7 +144,7 @@ static UInt64 __cdecl TacAimWay(void* controller, UInt32* at)
 	const float* muzzle = (const float*)at[2];
 	TESObjectREFR* target = TacShooter() ? TacShotAt() : nullptr;
 	if (!target) return TacWas(at, kTacAim);
-	if (Weapon(TacShooter()) && TacLob(Weapon(TacShooter())->projectile, muzzle, aim)) return TacAnswer(1);
+	if (Weapon(TacShooter()) && TacLob(TacShooter(), target, Weapon(TacShooter())->projectile, muzzle, aim)) return TacAnswer(1);
 	aim[0] = target->posX; aim[1] = target->posY; aim[2] = target->posZ + 90;
 	return TacAnswer(1);
 }
@@ -162,6 +161,7 @@ static struct TacAct
 	float at[2], from[2], cost;	// at: where the walker last got on; from: where it set out
 	bool melee, automatic, blast, blown, reloaded, held;	// held: an automatic's trigger
 	int chance, launched, hits, landed;	// rounds away, how many of them the roll called hits, how many of those have done their damage
+	int pressed;	// how often the player's automatic was started anew: once, unless its loop broke off (Nexus bug 1199807)
 } g_act;
 static int g_tacStalls = 0;	// how often this fight stood still for half a minute
 static int g_lastStrike = 0;	// the round of the last attack
@@ -182,7 +182,8 @@ static UInt64 __cdecl TacHitWay(TESObjectREFR* target, UInt32* at)
 		else if (source && (source == Player() || g_turns.Find(source->refID)))
 		{
 			bool due = g_act.kind == TacAct::Strike && source->refID == g_act.who && target->refID == g_act.target && g_act.landed < g_act.hits;
-			Log("tactics:   %08X's blow at %08X, %.1f damage: %s", source->refID, target->refID, *(float*)(hit + 0x14), due ? "counts" : "not rolled, dropped");
+			bool critical = (*(UInt32*)(hit + 0x58) & 4) != 0;
+			Log("tactics:   %08X's blow at %08X, body part %d, %.1f damage%s: %s", source->refID, target->refID, *(int*)(hit + 0x10), *(float*)(hit + 0x14), critical ? ", critical" : "", due ? "counts" : "not rolled, dropped");
 			if (!due) return TacAnswer(0);
 			++g_act.landed;
 		}
@@ -202,7 +203,9 @@ static UInt64 __cdecl TacInputWay(void*, UInt32* at)
 	int control = at[1], state = at[2];
 	if (control != 4 || g_act.kind != TacAct::Strike || !g_act.held || !g_act.automatic || g_act.who != Player()->refID)
 		return TacWas(at, kTacInput);
-	return TacAnswer(state == 0 || (state == 1 && AnimAction(Player()) == -1));
+	bool press = state == 1 && AnimAction(Player()) == -1;
+	g_act.pressed += press;
+	return TacAnswer(state == 0 || press);
 }
 TAC_HOOK(TacInputHook, TacInputWay, 8)
 
@@ -311,6 +314,14 @@ static void TacBuild(TESObjectREFR* player, int radius)
 
 static bool TacGun(TESObjectWEAP* weapon) { return weapon && weapon->eWeaponType > TESObjectWEAP::kWeapType_TwoHandMelee; }
 static bool TacBlast(TESObjectWEAP* weapon) { return weapon && weapon->eWeaponType >= TESObjectWEAP::kWeapType_TwoHandLauncher; }	// a launcher, a grenade, a mine
+// How far that weapon throws at something so much higher up: where a ball at 45 degrees comes down again. The world pulls with
+// 686 units a second squared; the projectile has its share of that at +0x64 and its speed at +0x68. Endless for what flies straight.
+static float TacReach(TESObjectWEAP* weapon, float up)
+{
+	UInt8* ball = weapon ? (UInt8*)weapon->projectile : nullptr;
+	float pull = ball ? *(float*)(ball + 0x64) * 686 : 0, speed = ball ? *(float*)(ball + 0x68) : 0;
+	return pull <= 0 ? 1e9f : 0.95f * speed / pull * sqrtf((std::max)(0.0f, speed * speed - 2 * pull * up));
+}
 static float TacSkill(TESObjectREFR* ref)
 {
 	TESObjectWEAP* weapon = Weapon(ref);
@@ -388,7 +399,7 @@ static void TacMuster()
 		float health = ActorValue(ref, 16), part = (float)Condition("GetHealthPercentage", ref);
 		tac::Fighter f = { ref == Player() || !Enemy(ref) ? 0 : 1, stand(ref), TacAt(ref), !TacDown(ref), !TacGun(weapon),
 			(TacBaseFlags(ref) & 0x800000) != 0, ActorValue(ref, 1) <= 1, c.ap, AttackAP(ref),
-			TacDamage(ref) * (TacGun(weapon) && weapon->IsAutomatic() ? 3 : 1), TacSkill(ref), TacArmour(ref), health, part > 0.01f ? health / part : health, TacBlast(weapon) };
+			TacDamage(ref) * (TacGun(weapon) && weapon->IsAutomatic() ? 3 : 1), TacSkill(ref), TacArmour(ref), health, part > 0.01f ? health / part : health, TacBlast(weapon), TacGun(weapon) ? TacReach(weapon, 0) : 1e9f };
 		if (&c == now) mine = f.node;
 		g_men.push_back(f);
 		g_menIds.push_back(c.id);
@@ -477,6 +488,7 @@ static tac::Rules TacRules() { tac::Rules r; r.hitBase = kHitBase; r.hitPerSkill
 static int TacChance(TESObjectREFR* shooter, TESObjectREFR* target, int penalty)
 {
 	bool gun = TacGun(Weapon(shooter));
+	if (gun && Distance2D(target, shooter->posX, shooter->posY) > TacReach(Weapon(shooter), target->posZ - shooter->posZ)) return 0;
 	return tac::HitChance(TacRules(), TacSkill(shooter), Distance2D(target, shooter->posX, shooter->posY) / tac::kHex, gun ? TacSeen(shooter, target) : 1, TacArmour(target), (float)penalty, !gun);
 }
 
@@ -658,7 +670,7 @@ static bool TacStrike(TESObjectREFR* ref, TESObjectREFR* target, int penalty, co
 	float cost = AttackAP(ref) + extra;
 	if (c->ap < cost) { if (player) HudLog("Not enough action points."); return false; }
 	int chance = TacChance(ref, target, penalty);
-	if (chance == 0) { if (player) HudLog("Your aim is blocked."); return false; }
+	if (chance == 0) { if (player) HudLog(TacSeen(ref, target) > 0 ? "Too far to throw." : "Your aim is blocked."); return false; }
 	if (player && TacGun(weapon) && HudAmmo() == 0) { HudLog("Out of ammunition."); return false; }
 	g_turns.Spend(cost);
 	++g_roundAttacks;
@@ -750,7 +762,11 @@ static bool TacPress(TESObjectREFR* ref)
 	{
 		g_act.reloaded = true;	// an empty gun: Actor::ReloadWeapon, once
 		g_act.stepAt = GetTickCount();
-		((bool (__thiscall*)(void*, void*, int))(*(void***)ref)[G(0x3E4, 0x3E8) / 4])(ref, weapon, 1);
+#ifdef GAME_NV	// one argument more (the weapon's mods count): without it the stack was off by one, and the game crashed
+		((bool (__thiscall*)(void*, void*, int, bool))(*(void***)ref)[0x3E8 / 4])(ref, weapon, 1, false);
+#else
+		((bool (__thiscall*)(void*, void*, int))(*(void***)ref)[0x3E4 / 4])(ref, weapon, 1);
+#endif
 	}
 	return taken;
 }
@@ -799,6 +815,7 @@ static bool TacStrikeStep(TESObjectREFR* ref, DWORD now)	// true: the strike is 
 	bool alive = target && Condition("GetDead", target) == 0;
 	std::string whom = !target ? "" : target == Player() ? "you" : RefName(target)[0] ? RefName(target) : "the enemy";
 	Log("tactics:   %d round(s), %d on target, %d did their damage%s", g_act.launched, g_act.hits, g_act.landed, g_act.blast ? g_act.blown ? ", and it blew up" : ", no explosion seen" : "");
+	if (player && g_act.automatic) Log("tactics:   the trigger was pressed %d time(s), %d round(s) left", g_act.pressed, HudAmmo());
 	if (alive && g_act.hits > 0 && g_act.landed == 0 && !g_act.blast)
 	{
 		// Rolled a hit, and the body the game drew did not get there (a ledge's edge, a fist a hand short): the dice are right.
@@ -922,6 +939,7 @@ static void TacStatus(Combatant* c)
 		bool gun = TacGun(Weapon(player));
 		float seen = gun ? TacSeen(player, g_pointedAt) : 1;
 		if (seen <= 0) Status(Fo1() ? "%s - aim blocked" : "%s - your aim is blocked", name);	// (Fallout 1's bar has a narrow screen: short lines, and the points are its lamps)
+		else if (!TacChance(player, g_pointedAt, 0)) Status(Fo1() ? "%s - too far" : "%s - too far to throw", name);
 		else Status(Fo1() ? "%s - %d%%, %.0f AP" : "%s - %d%% to hit, %.0f AP%s", name, TacChance(player, g_pointedAt, 0), AttackAP(player), seen > 0.9f ? "" : seen > 0.5f ? ", half cover" : ", behind cover");
 	}
 	else if (g_hoverNode >= 0 && g_reach[g_hoverNode] != INT_MAX && g_reach[g_hoverNode] <= c->ap)

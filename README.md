@@ -1,6 +1,6 @@
 # Fallout 3 Isometric Mod
 
-Version 0.2.6, experimental. Plays Fallout 3 the way Fallout 1 and 2 played: a fixed top-down view at their own angle,
+Version 0.2.7, experimental. Plays Fallout 3 the way Fallout 1 and 2 played: a fixed top-down view at their own angle,
 turn-based fights with action points, and Fallout 3's own interface.
 
 **Project status:** I'm working on other projects too, but I keep patching this one as bugs are reported
@@ -12,6 +12,19 @@ and 13 major side quests. The opening (birth to the G.O.A.T.) and many remaining
 been played through end to end, and rough edges remain. If you run into tight clutter, awkward stairs,
 or elevated balcony switches, use the dedicated **1ST [F]** button on the HUD bar (or press **F**) to
 hop straight into First Person and right back. Keep a save from before you install it.
+
+## What's new in 0.2.7
+
+- **Grenades go off at the enemy you throw them at,** near, far, uphill and downhill. Some throws were too weak, and
+  grenades flew right through people (CheerfulOptimist's report). An enemy out of reach is marked "too far to throw".
+- **Aimed shots hit the body part you pick.** Many shots that hit used to count as leg hits, head shots too
+  (CheerfulOptimist's report). A shot to the head does its double damage now.
+- **Bursts at arm's length do their full damage.** With the enemy right in front of you, only the first round counted.
+- **Click-to-walk crosses long curbs as well,** such as the one before the Super-Duper Mart's left door (CheerfulOptimist's report).
+- Fixed: with the optional Fallout 1 interface, a talk under a roof or indoors with someone who has no talking head showed an
+  empty white or black picture. It shows the two of you now.
+- Fixed: with the optional Fallout 1 interface, the Mod Configuration Menu's page was black, and the bottom bar lay over it
+  (Ayyylmao007's report). Update the Fallout 1 interface file as well for this one.
 
 ## What's new in 0.2.6
 
