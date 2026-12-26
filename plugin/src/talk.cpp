@@ -28,6 +28,9 @@ static const float kAimUp = 7;			// the point aimed at, above the head bone's or
 										// about 9 up, so the face sits a little above the window's middle)
 
 static TESObjectREFR* g_talkTo = nullptr;	// the major character being talked to; null = no head shown
+static TESObjectREFR* g_talkNext = nullptr;	// one whose head is shown once they have turned to the player
+static DWORD g_talkBegan = 0, g_talkStill = 0;	// since when, and since when they have not turned
+static float g_talkYaw = 0;
 
 // The voice type (TESActorBaseData at +0x30 of the base form, its voice type at +0x20) and that
 // type's editor id, a string at +0x1C of BGSVoiceType.
@@ -102,6 +105,29 @@ static void ChoiceTick(Tile* branch)
 	if (!topic.empty()) Log("talk: chose \"%.100s\"", topic.c_str());
 }
 
+// Whether the player stands within 45 degrees of the way someone faces: well inside the 60 of CurrentShot, which measures from the head.
+static bool FacesPlayer(TESObjectREFR* ref)
+{
+	PlayerCharacter* player = PlayerCharacter::GetSingleton();
+	float x = player->posX - ref->posX, y = player->posY - ref->posY;
+	return sinf(ref->rotZ) * x + cosf(ref->rotZ) * y >= 0.7f * sqrtf(x * x + y * y);
+}
+
+// One who has their back to the player turns round as the talk begins, and the head window's camera, in front of the
+// face, went round with them: the room spun behind the head (CheerfulOptimist, 2026-12-26). So the head comes up once
+// they face the player, or have stood still for a while (Doc Mitchell at his desk never turns); the world is seen until then.
+static void HeadWindow()
+{
+	if (!g_talkNext) return;
+	DWORD now = GetTickCount();
+	if (fabsf(remainderf(g_talkNext->rotZ - g_talkYaw, 6.2831853f)) > 0.02f) { g_talkYaw = g_talkNext->rotZ; g_talkStill = now; }
+	if (!FacesPlayer(g_talkNext) && now - g_talkStill < 600 && now - g_talkBegan < 3000) return;
+	Log("talk: head window opens after %lu ms", now - g_talkBegan);
+	g_talkTo = g_talkNext;
+	g_talkNext = nullptr;
+	if (UInt8* body = SceneNode(PlayerCharacter::GetSingleton())) *(UInt32*)(body + 0x30) |= 1;
+}
+
 void TalkTick()
 {
 	// The Pip-Boy blurs the world behind its pages (image space modifier PipBackgroundFX, 00096389): taken off for
@@ -132,11 +158,12 @@ void TalkTick()
 	// (1080; the reply and the replies are laid out from it) is narrowed to fit it while the head is up.
 	if (Tile* back = branch ? branch->GetChild("DM_TextBackground") : nullptr)
 	{
-		float width = g_talkTo && Classic() ? 970.0f : 1080.0f;
+		float width = (g_talkTo || g_talkNext) && Classic() ? 970.0f : 1080.0f;
 		if (Trait(back, kTileValue_width) != width) SetNumber(back, kTileValue_width, width);
 	}
-	if (partner == partnerWas) return;
+	if (partner == partnerWas) { HeadWindow(); return; }
 	partnerWas = partner;
+	g_talkNext = nullptr;
 	// The player's own body is not drawn while a head is up: the camera stands where its head is.
 	UInt8* body = SceneNode(PlayerCharacter::GetSingleton());
 	if (g_talkTo && body) *(UInt32*)(body + 0x30) &= ~1u;
@@ -147,8 +174,13 @@ void TalkTick()
 	bool major = voice && strstr(voice, "Unique");
 	Log("talk: talking with %08X %s, voice %s%s", partner->refID, RefName(partner), voice ? voice : "(none found)",
 		major ? ": head window" : "");
-	if (major) g_talkTo = partner;
-	if (major && body) *(UInt32*)(body + 0x30) |= 1;
+	if (major)
+	{
+		g_talkNext = partner;
+		g_talkBegan = g_talkStill = GetTickCount();
+		g_talkYaw = partner->rotZ;
+		HeadWindow();
+	}
 }
 
 bool TalkActive() { return g_talkTo != nullptr; }

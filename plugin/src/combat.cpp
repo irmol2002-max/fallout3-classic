@@ -915,6 +915,9 @@ void CombatProvoke(TESObjectREFR* target)
 	HudLog((std::string("You attack ") + name + "!").c_str());
 	g_foes.insert(target->refID);
 	g_truce = false;	// the player's own attack ends a breaking off
+	// The game tells the friends of someone attacked when the first blow lands, but only if the victim is not fighting yet:
+	// Vulpes' squad in Nipton walked away from his body (CheerfulOptimist, 2026-12-26). As the game, not for a creature.
+	if (target->baseForm && target->baseForm->typeID == kForm_NPC) RunConsoleLine("SendAssaultAlarm", target);
 	RunConsoleLine("StartCombat player", target);
 }
 
