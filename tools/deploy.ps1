@@ -75,7 +75,8 @@ if ($Remove) {
 if (-not $NoBuild) {
     $build = Join-Path $root "plugin\build"
     if (-not (Test-Path $build)) { cmake -S (Join-Path $root "plugin") -B $build -A Win32 | Out-Host }
-    cmake --build $build --config Release | Out-Host
+    # Only the game being installed: the other plugin is built when it is deployed.
+    cmake --build $build --config Release --target ($dll -replace '\.dll$') | Out-Host
     if ($LASTEXITCODE) { throw "build failed" }
 }
 New-Item -ItemType Directory -Force $plugins | Out-Null
