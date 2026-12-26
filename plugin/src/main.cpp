@@ -3972,6 +3972,21 @@ static void BoneLod(bool iso)
 	else if (!iso && was) { *mult = was; was = 0; }
 }
 
+// The game fades people, items and small objects out by their distance from the camera, at 1000 * the multiplier
+// of their kind (its settings' sliders), and back in only once well inside it. With the camera 4000 back and the
+// actors' at 6 that was out past 5100 and in again under 3900: when a fight's view swung to a far enemy the
+// player faded out and stayed out (Mall, 2026-12-25). While the mode is on each is at least the sliders' top.
+static void DistanceFade(bool iso)
+{
+	static float was[3] = {};
+	float* mult = (float*)G(0x01067AF8, 0x011AD7BC);	// objects, items, actors (BSFadeNode's table by kind, from 1)
+	for (int i = 0; i < 3; ++i)
+	{
+		if (iso && mult[i] < 15) { Log("fade: distance multiplier %d is 15 while the mode is on (was %.1f)", i + 1, mult[i]); was[i] = mult[i]; mult[i] = 15; }
+		else if (!iso && was[i]) { mult[i] = was[i]; was[i] = 0; }
+	}
+}
+
 // Timer tick: the toggle key, first-person nav key, switching on after a load, per-cell setup, camera rotation & zoom.
 static void ModeTick()
 {
@@ -4039,6 +4054,7 @@ static void ModeTick()
 	if (g_iso && inGame) SetupForCell(player);
 	ShadowFade(g_iso);
 	BoneLod(g_iso);
+	DistanceFade(g_iso);
 }
 
 // ---- "!" debug commands in the autoexec file ---------------------------------

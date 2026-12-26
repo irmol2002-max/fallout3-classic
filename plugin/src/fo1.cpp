@@ -340,6 +340,10 @@ static void InventoryTick()
 		static const std::pair<UInt32, float> kPlace[] = { { kTileValue_x, 690.0f }, { kTileValue_y, 104.0f }, { kTileValue_width, 130.0f }, { kTileValue_height, 130.0f } };	// as tools/fo1_menus.py has it
 		for (auto& p : kPlace) if (Trait(picture, p.first) != p.second) SetNumber(picture, p.first, p.second);
 	}
+	// After the first-time help the game shows its item again with the pointer elsewhere, over the character's own numbers.
+	if (!look)
+		for (const char* name : { "IM_ItemInfoRect", "IM_ItemIconBadge", "IM_StrReq" })
+			if (Tile* tile = FindTile(root, name, 6)) if (Trait(tile, kTileValue_visible)) SetNumber(tile, kTileValue_visible, 0);
 	if (look) SetText(page, "name", String(over->row, kTileValue_string));
 	else
 	{

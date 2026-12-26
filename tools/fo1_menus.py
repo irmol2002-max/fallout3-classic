@@ -340,6 +340,7 @@ def inventory():
     info = m["IM_ItemInfoRect"].at(584, 250, 342, 200)
     info.set(visible=LOOK + '<and><not src="IM_HotKeyWheel" trait="visible"/></and>')
     facts(info, 342, 24 if GAME == "nv" else 28)
+    info["EffectsInfo"]["CI_ValueText"].set(x=0, y='<copy src="parent()" trait="_line"/><add> 28 </add>', wrapwidth=342, font=3)	# under its title: there can be several
     info["ConditionMeter"].at(200, 4, 142, 18)
     m["IM_HotKeyWheel"].at(610, 80, 290, 250)
     m["IM_ButtonRect"].at(690, 694)

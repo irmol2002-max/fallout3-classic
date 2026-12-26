@@ -374,7 +374,9 @@ static void AimPanelTick()
 	bool was = Trait(panel, kTileValue_visible) != 0;
 	SetNumber(panel, kTileValue_visible, open ? 1.0f : 0.0f);
 	if (!open) return;
-	SetText(panel, "IsoAimTitle", title);
+	static std::string wide;	// a title that ran past the panel ("Super Mutant Behemoth"): the name alone does
+	SetText(panel, "IsoAimTitle", title == wide ? title.substr(strlen("Aimed shot at ")) : title);
+	if (Tile* head = panel->GetChild("IsoAimTitle")) if (Trait(head, kTileValue_width) > Trait(panel, kTileValue_width) - 72) wide = title;	// 36 at each side
 	float units = 960 / g_clientHeight;
 	for (int i = 0; i < kAimRows; ++i)
 	{

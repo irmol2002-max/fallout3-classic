@@ -1,6 +1,6 @@
 # Fallout 3 Isometric Mod
 
-Version 0.2.7, experimental. Plays Fallout 3 the way Fallout 1 and 2 played: a fixed top-down view at their own angle,
+Version 0.2.8, experimental. Plays Fallout 3 the way Fallout 1 and 2 played: a fixed top-down view at their own angle,
 turn-based fights with action points, and Fallout 3's own interface.
 
 **Project status:** I'm working on other projects too, but I keep patching this one as bugs are reported
@@ -12,6 +12,15 @@ and 13 major side quests. The opening (birth to the G.O.A.T.) and many remaining
 been played through end to end, and rough edges remain. If you run into tight clutter, awkward stairs,
 or elevated balcony switches, use the dedicated **1ST [F]** button on the HUD bar (or press **F**) to
 hop straight into First Person and right back. Keep a save from before you install it.
+
+## What's new in 0.2.8
+
+- **Your character no longer disappears in a fight.** Outdoors, after the turn of an enemy far away, the game faded your
+  character out by distance and never faded it back in: a health bar with nobody under it. Enemies far from the camera
+  stay in sight by the same fix.
+- The aimed shot box fits long names, such as "Super Mutant Behemoth".
+- Fixed: with the optional Fallout 1 interface, long effects of an item ran out of the box. Update the Fallout 1 interface
+  file as well for this one.
 
 ## What's new in 0.2.7
 

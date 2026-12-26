@@ -1,6 +1,6 @@
 # Fallout New Vegas Isometric Mod
 
-Version 0.2.7, experimental, for New Vegas and for Tale of Two Wastelands.
+Version 0.2.8, experimental, for New Vegas and for Tale of Two Wastelands.
 Plays Fallout: New Vegas the way Fallout 1 and 2 played: a fixed top-down view at their own angle,
 turn-based fights with action points, and the game's own interface. It is the same mod as the Fallout 3
 Isometric Mod, built for New Vegas.
@@ -15,6 +15,21 @@ tag skills, traits), crafting, Caravan, blackjack, roulette, a slot machine and 
 **Not tried yet:** a playthrough from the start, fights with companions, the Strip and the other big places,
 hardcore mode and the add-ons (Dead Money, Honest Hearts, Old World Blues, Lonesome Road). **Tale of Two Wastelands:** tried in Megaton and Springvale (camera,
 roof cut, bar, minimap); a new game from Vault 101 not tried yet. Keep a save from before you install it.
+
+## What's new in 0.2.8
+
+- **Your character no longer disappears in a fight.** Outdoors, after the turn of an enemy far away, the game faded your
+  character out by distance and never faded it back in: a health bar with nobody under it. Enemies far from the camera
+  stay in sight by the same fix.
+- The aimed shot box fits long names.
+- Fixed: with the optional Fallout 1 interface, the inventory wrote an item over your character's numbers right after the
+  game's one-time help about apparel closed.
+- Fixed: with the optional Fallout 1 interface, long effects of an item ran out of the box. Update the Fallout 1 interface
+  file as well for this one.
+
+0.2.8 is on GitHub only for now (https://github.com/irmol2002-max/fallout3-classic/releases/tag/v0.2.8): BitDefender and the
+scanners that share its results flag its dll, which looks like a false positive. Nexus and ModDB stay at 0.2.3. The release
+page has the details.
 
 ## What's new in 0.2.7
 
@@ -33,9 +48,6 @@ roof cut, bar, minimap); a new game from Vault 101 not tried yet. Keep a save fr
 - Click-to-walk crosses curbs and small steps where it used to take a long way round.
 - Fixed: going to first person and back in the middle of a fight filled your action points up again.
 - There is no 0.2.6 for New Vegas: that one was for Fallout 3 only.
-
-0.2.7 is on GitHub only for now (https://github.com/irmol2002-max/fallout3-classic/releases/tag/v0.2.7): BitDefender and
-Microsoft Defender flag its dll, which looks like a false positive. Nexus and ModDB stay at 0.2.3. The release page has the details.
 
 ## What's new in 0.2.5
 
