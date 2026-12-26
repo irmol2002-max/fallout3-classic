@@ -135,8 +135,9 @@ Microsoft Defender flag its dll, which looks like a false positive. Nexus and Mo
 3. Start the game with xNVSE and load a save.
 
 It puts two menu files in `Data\menus`: the HUD (`menus\main\hud_main_menu.xml`) and the Pip-Boy's
-page buttons (`menus\isometric\pip_tabs.xml`). An interface mod that replaces the HUD file (Vanilla UI
-Plus, DarNified UI, or one installed through UIO) will not work together with it; not tried yet.
+page buttons (`menus\isometric\pip_tabs.xml`). An interface mod that replaces the HUD file (DarNified
+UI, or one installed through UIO) will not work together with it; not tried yet. Vanilla UI Plus leaves that file
+alone, its author says, so the two should work together.
 
 The optional Fallout 1 interface (every menu laid out as Fallout 1's screens) and the optional isometric
 camera are archives of their own: install them after this one.
