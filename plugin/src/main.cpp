@@ -2653,12 +2653,40 @@ static void DrawFoeArrows(IDirect3DDevice9* d)
 // scripted scenes go wrong (the opening's scenes, full screen on a 240 Hz screen with vsync on, 2026-12-16).
 // Each frame waits here, before it is shown, until its time has come.
 static UInt32 g_framesShown = 0;	// for "!fps"
+// "!shake <ms>": how far the head, the right hand and the hips of everyone near move from frame to frame, for that long.
+static DWORD g_shakeUntil = 0;
+static void ShakeFrame()
+{
+	static const char* const kBones[] = { "Bip01 Head", "Bip01 R Hand", "Bip01 Pelvis" };
+	struct Way { float last[3][3], sum[3], most[3]; int frames; };
+	static std::map<UInt32, Way> ways;
+	if (!g_shakeUntil) return;
+	bool done = (int)(GetTickCount() - g_shakeUntil) >= 0;
+	for (TESObjectREFR* a : NearbyActors())
+	{
+		UInt8* node = SceneNode(a);
+		Way& w = ways[a->refID];
+		for (int b = 0; node && b < 3; ++b)
+			if (UInt8* bone = FindBone(node, kBones[b]))
+			{
+				float* at = (float*)(bone + 0x8C), step = w.frames ? sqrtf((at[0] - w.last[b][0]) * (at[0] - w.last[b][0]) + (at[1] - w.last[b][1]) * (at[1] - w.last[b][1]) + (at[2] - w.last[b][2]) * (at[2] - w.last[b][2])) : 0;
+				w.sum[b] += step; w.most[b] = (std::max)(w.most[b], step);
+				memcpy(w.last[b], at, 12);
+			}
+		++w.frames;
+		if (done) Log("  shake %08lX %s: a frame, over %d: head %.2f (most %.1f), hand %.2f (%.1f), hips %.2f (%.1f); hp %.0f, action %d, knocked %.0f, dead %.0f", a->refID, RefName(a), w.frames,
+			w.sum[0] / w.frames, w.most[0], w.sum[1] / w.frames, w.most[1], w.sum[2] / w.frames, w.most[2], ActorValue(a, 16), AnimAction(a), Condition("GetKnockedState", a), Condition("GetDead", a));
+	}
+	if (done) { ways.clear(); g_shakeUntil = 0; Log("  shake done"); }
+}
+
 static void KeepForward();
 static HRESULT __stdcall PresentHook(IDirect3DDevice9* d, const RECT* fromRect, const RECT* toRect, HWND window, const RGNDATA* dirty)
 {
 	++g_framesShown;
 	DrawFoeArrows(d);
 	KeepForward();
+	ShakeFrame();
 	static LARGE_INTEGER freq, first, next;
 	static int frames = 0;
 	LARGE_INTEGER now;
@@ -4114,6 +4142,8 @@ static void DebugCommand(const char* command)
 		g_zoomTarget = ClampZoom(zoomArg, g_config.zoomMin, g_config.zoomMax);
 		Log("camera: !zoom %.2fx (target width %.0f)", g_zoomTarget, g_isoBaseWidth * g_zoomTarget);
 	}
+	else if (sscanf(command, "shake %lx", &offset) == 1)	// in ms, hexadecimal
+		g_shakeUntil = GetTickCount() + offset;
 	else if (!strcmp(command, "fp"))
 		IsoToggleFirstPerson(true);
 	else if (sscanf(command, "where %lx", &offset) == 1)
@@ -5162,6 +5192,10 @@ static void Tick()
 	static HeldSetting idleCamera("bDisableAutoVanityMode:General", 1);
 	idleCamera.Hold(g_iso);
 	CombatTick();
+	// Who is hit flinches by the game's physics, which goes wild on a fast clock: from three times the normal rate on,
+	// those a blast did not kill shook from the waist up, 25 units a frame (CheerfulOptimist, 2026-12-26).
+	static HeldSetting flinch("bRagdollFeedback:RagdollAnim", 0);
+	flinch.Hold(g_clockRate > 1);
 	LobTick();
 	ExploreTick();
 	MinimapTick();

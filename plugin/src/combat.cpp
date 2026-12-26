@@ -34,6 +34,8 @@ static int TacChance(TESObjectREFR* shooter, TESObjectREFR* target, int penalty)
 static float TacSeen(TESObjectREFR* shooter, TESObjectREFR* target);
 static void TacHover(const float hit[3]);
 
+float g_clockRate = 1;
+
 namespace {
 
 // The rules' numbers. These are the defaults; isometric.ini [Combat] can change them (CombatLoadRules).
@@ -496,9 +498,8 @@ Combatant MakeCombatant(TESObjectREFR* a, int team)
 // The game clock's rate: faster through enemy turns, as Fallout 1's combat speed setting.
 void SetClock(float rate)
 {
-	static float now = 1;
-	if (rate == now) return;
-	now = rate;
+	if (rate == g_clockRate) return;
+	g_clockRate = rate;
 	char line[32];
 	sprintf(line, "sgtm %.2f", rate);
 	RunConsoleLine(line);

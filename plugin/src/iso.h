@@ -75,6 +75,7 @@ void ExploreReset();		// a load or a cell change: forget every object pointer
 void CombatStop();		// the mode is going off: end any fight and let everyone go
 void CombatFrame();		// every frame, from the camera hook: watches actions and movement, spends AP
 void CombatTick();		// timer tick: starts and ends fights and turns, runs the console lines they need
+extern float g_clockRate;	// the game clock's rate as the fights have set it (SetClock); 1 = normal
 void CombatLeftCell();	// the player went into or out of an interior without a load: the fight ends, everyone let go
 void CombatReset();		// a save was loaded: forget everything without touching any actor
 // The mouse was pressed (pressed = this frame) or is held on a ground point. Returns true when
