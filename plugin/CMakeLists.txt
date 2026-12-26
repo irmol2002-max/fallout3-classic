@@ -39,7 +39,7 @@ target_compile_definitions(isometric PRIVATE
     FALLOUT_VERSION=0x01070030   # 1.7.0.3, the only build FOSE supports ("1_7ng" is the German no-gore exe, not 1.7.0.4)
     _CRT_SECURE_NO_WARNINGS
     NOMINMAX)
-target_compile_options(isometric PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/FIprefix.h /W3 /wd4996>)
+target_compile_options(isometric PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/MP4 /FIprefix.h /W3 /wd4996>)
 # Static CRT: players need no VC++ redistributable.
 set_property(TARGET isometric PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
@@ -83,7 +83,7 @@ target_compile_definitions(isometric_nv PRIVATE
     RUNTIME_VERSION=0x040020D0   # New Vegas 1.4.0.525, the version xNVSE supports
     _CRT_SECURE_NO_WARNINGS
     )
-target_compile_options(isometric_nv PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/FIprefix.h /W3 /wd4996 /std:c++latest /permissive /Zc:__cplusplus>)
+target_compile_options(isometric_nv PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/MP4 /FIprefix.h /W3 /wd4996 /std:c++latest /permissive /Zc:__cplusplus>)
 set_property(TARGET isometric_nv PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 else()
     message(STATUS "extern/xnvse not found: isometric_nv (New Vegas) is not built")
