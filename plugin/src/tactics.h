@@ -127,17 +127,25 @@ public:
 		std::reverse(path.begin(), path.end());
 		return path;
 	}
-	// The path as places to walk to: hexes in one straight open line are walked without the zigzag.
-	std::vector<NavPoint> Walk(const NavPoint& from, const std::vector<int>& path, const std::vector<char>& taken) const
+	NavPoint Stand(int n) const { return { nodes[n].at.x, nodes[n].at.y, nodes[n].at.z + nodes[n].up }; }	// on the ground itself
+
+	// The path as places to walk to: hexes in one straight open line are walked without the zigzag. fits(a, b): whether a body
+	// passes between two places; via(a, b): the place to go round by from one node of the path to the next, or null.
+	template <class Fits, class Via>
+	std::vector<NavPoint> Walk(const NavPoint& from, const std::vector<int>& path, const std::vector<char>& taken, Fits fits, Via via) const
 	{
 		std::vector<NavPoint> way;
-		NavPoint at = from;
+		NavPoint at = from, stand = from;
+		if (path.size() > 1 && !fits(from, Stand(path[1]))) { at = nodes[path[0]].at; stand = Stand(path[0]); way.push_back(at); }
 		for (size_t i = 1; i < path.size();)
 		{
 			size_t reach = i;
 			for (size_t j = i + 1; j < path.size() && j < i + 8; ++j)
-				if (Open(at, nodes[path[j]].at) && !Brushes(at, nodes[path[j]].at, taken)) reach = j;
+				if (Open(at, nodes[path[j]].at) && !Brushes(at, nodes[path[j]].at, taken) && fits(stand, Stand(path[j]))) reach = j;
+			const NavPoint* round = reach == i ? via(path[i - 1], path[i]) : nullptr;
+			if (round) way.push_back(*round);
 			at = nodes[path[reach]].at;
+			stand = Stand(path[reach]);
 			way.push_back(at);
 			i = reach + 1;
 		}

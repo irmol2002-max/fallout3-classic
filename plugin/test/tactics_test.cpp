@@ -80,10 +80,16 @@ int tactics_test()
 		b.Reach(from, none, cost, came);
 		std::vector<int> path = Board::Path(to, came);
 		CHECK((int)path.size() == cost[to] + 1 && path.front() == from && path.back() == to);
-		std::vector<NavPoint> way = b.Walk(b.nodes[from].at, path, none);
+		auto anywhere = [](const NavPoint&, const NavPoint&) { return true; };
+		auto straight = [](int, int) { return (const NavPoint*)nullptr; };
+		std::vector<NavPoint> way = b.Walk(b.nodes[from].at, path, none, anywhere, straight);
 		CHECK(way.size() < path.size() && Flat(way.back(), b.nodes[to].at) < 0.1f);
 		NavPoint at = b.nodes[from].at;
 		for (const NavPoint& p : way) { CHECK(b.Open(at, p)); at = p; }
+		// Where no body fits but from hex to hex, every hex is walked to, by the places to go round by.
+		NavPoint round = { 1, 2, 3 };
+		way = b.Walk(b.nodes[from].at, path, none, [](const NavPoint& p, const NavPoint& q) { return Flat(p, q) < kHex * 1.5f; }, [&](int one, int) { return one == path[1] ? &round : nullptr; });
+		CHECK(way.size() == path.size() && way[1].z == 3 && Flat(way.back(), b.nodes[to].at) < 0.1f);
 	}
 
 	// A stair from one floor up to another over it: two nodes on one hex, joined only by the stair.

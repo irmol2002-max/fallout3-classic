@@ -1,6 +1,6 @@
 # Fallout New Vegas Isometric Mod
 
-Version 0.2.9, experimental, for New Vegas and for Tale of Two Wastelands.
+Version 0.2.10, experimental, for New Vegas and for Tale of Two Wastelands.
 Plays Fallout: New Vegas the way Fallout 1 and 2 played: a fixed top-down view at their own angle,
 turn-based fights with action points, and the game's own interface. It is the same mod as the Fallout 3
 Isometric Mod, built for New Vegas.
@@ -15,6 +15,13 @@ tag skills, traits), crafting, Caravan, blackjack, roulette, a slot machine and 
 **Not tried yet:** a playthrough from the start, fights with companions, the Strip and the other big places,
 hardcore mode and the add-ons (Dead Money, Honest Hearts, Old World Blues, Lonesome Road). **Tale of Two Wastelands:** tried in Megaton and Springvale (camera,
 roof cut, bar, minimap); a new game from Vault 101 not tried yet. Keep a save from before you install it.
+
+## What's new in 0.2.10
+
+- **People no longer get stuck on corners and open doors in fights.** They were sent closer to a wall than a body fits, and
+  a door standing open was not seen, so they side-stepped back and forth and sometimes gave up. Now they, and you, walk
+  round corners and open doors, and look for another way when a door moves during the walk.
+- The optional Fallout 1 interface file has not changed since 0.2.8.
 
 ## What's new in 0.2.9
 

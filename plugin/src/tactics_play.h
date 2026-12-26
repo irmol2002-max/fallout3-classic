@@ -63,7 +63,7 @@ static UInt32 TacSteer(TESObjectREFR* ref, float dt, float* left)
 		bool last = g_tacWalk.next + 1 == g_tacWalk.way.size();
 		float dx = p.x - ref->posX, dy = p.y - ref->posY, away = hypotf(dx, dy);
 		if (away < (last ? 9 : 16)) { g_tacWalk.nearest = 1e9f; continue; }
-		if (last && away < tac::kHex / 2 && GetTickCount() - g_tacWalk.nearerAt > 300) break;	// on the hex, and something keeps it from the middle: good enough
+		if (away < tac::kHex / 2 && GetTickCount() - g_tacWalk.nearerAt > 300) { g_tacWalk.nearest = 1e9f; g_tacWalk.nearerAt = GetTickCount(); continue; }	// something keeps it from the very spot: good enough
 		if (last) *left = away;
 		// Clutter the navmesh does not know of: no nearer for a third of a second, and it goes round, left and right by turns, wider each time.
 		DWORD now = GetTickCount();
@@ -159,6 +159,7 @@ static struct TacAct
 	TESObjectREFR* use;		// a thing used on arrival
 	DWORD stepAt, pressAt, firstAt;
 	float at[2], from[2], cost;	// at: where the walker last got on; from: where it set out
+	float length;			// of the way it goes
 	bool melee, automatic, blast, blown, reloaded, held;	// held: an automatic's trigger
 	int chance, launched, hits, landed;	// rounds away, how many of them the roll called hits, how many of those have done their damage
 	int pressed;	// how often the player's automatic was started anew: once, unless its loop broke off (Nexus bug 1199807)
@@ -273,6 +274,13 @@ typedef std::tuple<int, int, int> TacSpot;	// the hex, and the storey: rooms lie
 static TacSpot TacSpotOf(const tac::Node& n) { return TacSpot(n.hex.q, n.hex.r, (int)floorf(n.at.z / 100)); }
 static std::map<TacSpot, int> g_shutHexes;
 static std::map<TacSpot, float> g_looked;
+// How a body fits among the walls, which the navmesh does not say (its edge often lies nearer to them than one can stand), for as
+// long as no door moves: the place to stand on each hex, and for each step between two (the hex, its side 0 to 2) whether there is
+// a way at all and the place to go round a corner by.
+struct TacStep { bool shut, bent; NavPoint via; };
+static std::map<TacSpot, NavPoint> g_room;
+static std::map<std::pair<TacSpot, int>, TacStep> g_steps;
+static UInt32 g_doorsAt = 0;	// which doors stood open then (TacDoorsAt)
 static std::vector<int> g_reach, g_came;	// from the one acting
 static std::map<UInt32, float> g_tacSpare;	// points left unspent last turn: armour class, as Fallout 1's
 static DWORD g_nextAct = 0;					// the next decision not before this
@@ -285,6 +293,18 @@ static bool g_tilesStale = true;
 
 static NavPoint TacAt(TESObjectREFR* ref) { return { ref->posX, ref->posY, ref->posZ }; }
 
+static bool TacSwings(TESObjectREFR* ref)	// a door in the room, not one to elsewhere or switched off
+{
+	return ref && ref->baseForm && ref->baseForm->typeID == kForm_Door && !(ref->flags & 0x800) && !ref->extraDataList.HasType(kExtraData_Teleport);
+}
+static UInt32 TacDoorsAt()	// differs when another door stands open
+{
+	UInt32 sum = 0;
+	for (TESObjectCELL* cell : ExploreCells())
+		for (auto it = cell->objectList.Begin(); !it.End(); ++it)
+			if (TacSwings(it.Get()) && Condition("GetOpenState", it.Get()) == 1) sum += it.Get()->refID * 2654435761u;
+	return sum;
+}
 static const int kTacBoard = 60;	// hexes round the player: a little over kJoinRadius, so that whoever joins can come
 static void TacBuild(TESObjectREFR* player, int radius)
 {
@@ -295,8 +315,7 @@ static void TacBuild(TESObjectREFR* player, int radius)
 		for (auto it = cell->objectList.Begin(); !it.End(); ++it)
 		{
 			TESObjectREFR* ref = it.Get();
-			if (ref && ref->baseForm && ref->baseForm->typeID == kForm_Door && !(ref->flags & 0x800) && !ref->extraDataList.HasType(kExtraData_Teleport)
-				&& Condition("GetLocked", ref) != 0 && Condition("GetOpenState", ref) == 3)
+			if (TacSwings(ref) && Condition("GetLocked", ref) != 0 && Condition("GetOpenState", ref) == 3)
 			{
 				++locked;
 				shut.push_back(TacAt(ref));	// often the hinge: the middle of the leaf too, and both halves of a wide one
@@ -306,7 +325,20 @@ static void TacBuild(TESObjectREFR* player, int radius)
 			}
 		}
 	g_board.Build(LoadedNavMeshes(), TacAt(player), radius, shut);
-	for (tac::Node& n : g_board.nodes) { auto seen = g_looked.find(TacSpotOf(n)); if (seen != g_looked.end()) n.up = seen->second; }
+	UInt32 doors = TacDoorsAt();
+	if (doors != g_doorsAt) { g_room.clear(); g_steps.clear(); g_doorsAt = doors; }
+	for (tac::Node& n : g_board.nodes)
+	{
+		TacSpot spot = TacSpotOf(n);	// before it moves
+		auto seen = g_looked.find(spot);
+		if (seen != g_looked.end()) n.up = seen->second;
+		for (int side = 0; side < 3; ++side)
+		{
+			auto step = g_steps.find({ spot, side });
+			if (step != g_steps.end() && step->second.shut && n.next[side] >= 0) { g_board.nodes[n.next[side]].next[side + 3] = -1; n.next[side] = -1; }
+		}
+	}
+	if (!g_room.empty()) for (tac::Node& n : g_board.nodes) { auto room = g_room.find(TacSpotOf(n)); if (room != g_room.end()) n.at = room->second; }
 	g_boardAt = TacAt(player);
 	g_boardCell = player->parentCell;
 	Log("tactics: board of %d hexes round (%.0f %.0f), %d locked door(s), %lu ms", (int)g_board.nodes.size(), player->posX, player->posY, locked, GetTickCount() - began);
@@ -340,6 +372,7 @@ static float TacDamage(TESObjectREFR* ref)
 	if (!weapon) return (float)((int (__thiscall*)(void*))(*(void***)ref)[G(0x434, 0x444) / 4])(ref);
 	return weapon->attackDmg.damage * (0.5f + TacSkill(ref) / 200);
 }
+static bool TacWall(TESObjectCELL* cell, NavPoint from, const NavPoint& to, float shy, bool body = false, NavPoint* where = nullptr);	// below
 static UInt32 TacBaseFlags(TESObjectREFR* ref)
 {
 	bool actor = ref->baseForm && (ref->baseForm->typeID == kForm_NPC || ref->baseForm->typeID == kForm_Creature);
@@ -374,6 +407,77 @@ static void TacGround(tac::Node& n)	// its height is known from here on
 {
 	if (!g_looked.count(TacSpotOf(n)) && TacLook(n)) g_shutHexes[TacSpotOf(n)] = INT_MAX;
 	g_looked[TacSpotOf(n)] = n.up;
+}
+// shortcut: one width for everybody; a Behemoth still brushes the corners.
+static const float kTacBody = 26;	// half the width of one who walks
+static bool TacFits(const NavPoint& a, const NavPoint& b)	// a body from one place on the ground to the other
+{
+	float away = tac::Flat(a, b);
+	if (away < 1) return true;
+	float x = -(b.y - a.y) / away * (kTacBody - 4), y = (b.x - a.x) / away * (kTacBody - 4);
+	for (float side : { 0.0f, 1.0f, -1.0f })
+		for (float up : { 36.0f, 95.0f })
+			if (TacWall(Player()->parentCell, { a.x + x * side, a.y + y * side, a.z + up }, { b.x + x * side, b.y + y * side, b.z + up }, 0, true)) return false;
+	return true;
+}
+static void TacRoom(tac::Node& n)	// one stands clear of the walls
+{
+	TacSpot spot = TacSpotOf(n);
+	if (g_room.count(spot)) return;
+	NavPoint at = n.at;
+	for (int pass = 0; pass < 4; ++pass)
+	{
+		float deepest = 1, ux = 0, uy = 0;
+		for (int k = 0; k < 8; ++k)
+			for (float up : { 36.0f, 95.0f })
+			{
+				float x = cosf(k * 0.7853982f), y = sinf(k * 0.7853982f);
+				NavPoint from = { at.x, at.y, at.z + n.up + up }, met;
+				if (!TacWall(Player()->parentCell, from, { from.x + x * kTacBody, from.y + y * kTacBody, from.z }, 0, true, &met)) continue;
+				float deep = kTacBody - tac::Flat(from, met);
+				if (deep > deepest) { deepest = deep; ux = x; uy = y; }
+			}
+		if (deepest <= 1) break;
+		NavPoint to = { at.x - ux * deepest, at.y - uy * deepest, at.z };
+		if (tac::Flat(to, n.at) > tac::kHex * 0.45f || !g_board.Height(to.x, to.y, at.z, &to.z)) break;
+		at = to;
+	}
+	if (TacSpot(std::get<0>(spot), std::get<1>(spot), (int)floorf(at.z / 100)) != spot) at.z = n.at.z;	// the storey is part of its name
+	g_room[spot] = n.at = at;
+}
+static TacStep& TacStepAt(int a, int b, bool* fresh = nullptr)	// two neighbours
+{
+	int side = 0;
+	while (side < 6 && g_board.nodes[a].next[side] != b) ++side;
+	if (side > 2) { std::swap(a, b); side = (side + 3) % 6; }
+	auto made = g_steps.insert({ { TacSpotOf(g_board.nodes[a]), side % 3 }, {} });
+	if (fresh) *fresh = made.second;
+	return made.first->second;
+}
+static bool TacPass(int a, int b)	// whether there is a way from a hex to the next; the place to go round by is looked for the first time
+{
+	bool fresh;
+	TacStep& step = TacStepAt(a, b, &fresh);
+	if (!fresh) return !step.shut;
+	NavPoint from = g_board.Stand(a), to = g_board.Stand(b);
+	if (TacFits(from, to)) return true;
+	float away = (std::max)(1.0f, tac::Flat(from, to)), x = -(to.y - from.y) / away, y = (to.x - from.x) / away;
+	for (float aside : { 14.0f, -14.0f, 28.0f, -28.0f, 42.0f, -42.0f })
+	{
+		NavPoint via = { (from.x + to.x) / 2 + x * aside, (from.y + to.y) / 2 + y * aside, (from.z + to.z) / 2 };
+		float ground;
+		if (!g_board.Height(via.x, via.y, via.z, &ground) || !TacFits(from, via) || !TacFits(via, to)) continue;
+		step.bent = true;
+		step.via = via;
+		return true;
+	}
+	// Tight, but nothing in the middle: they squeeze through, as they always did.
+	step.shut = TacWall(Player()->parentCell, { from.x, from.y, from.z + 60 }, { to.x, to.y, to.z + 60 }, 0, true);
+	return !step.shut;
+}
+static std::vector<NavPoint> TacWay(TESObjectREFR* ref, const std::vector<int>& path)
+{
+	return g_board.Walk(TacAt(ref), path, g_taken, TacFits, [](int a, int b) { TacStep& step = TacStepAt(a, b); return step.bent ? &step.via : nullptr; });
 }
 // Not dead, but out of it: knocked out, as those the story needs are instead of dying. Nobody's target, and no turn.
 static bool TacDown(TESObjectREFR* ref) { return ActorValue(ref, 16) <= 0 || Condition("GetUnconscious", ref) != 0; }
@@ -410,17 +514,26 @@ static void TacMuster()
 		auto shut = g_shutHexes.find(TacSpotOf(g_board.nodes[n]));
 		if (shut != g_shutHexes.end() && shut->second >= g_turns.Round()) g_taken[n] = 1;
 	}
-	if (mine >= 0) g_taken[mine] = 0;
+	if (mine >= 0) { g_taken[mine] = 0; TacRoom(g_board.nodes[mine]); }
 	for (bool again = true; again;)
 	{
 		again = false;
 		g_board.Reach(mine, g_taken, g_reach, g_came);
 		for (int n = 0; n < (int)g_reach.size(); ++n)
-			if (g_reach[n] != INT_MAX && g_reach[n] <= now->maxAP && n != mine && !g_looked.count(TacSpotOf(g_board.nodes[n])))
+			if (g_reach[n] != INT_MAX && g_reach[n] <= now->maxAP && n != mine)
 			{
-				TacGround(g_board.nodes[n]);
-				if (!g_shutHexes.count(TacSpotOf(g_board.nodes[n]))) continue;
-				g_taken[n] = 1;
+				tac::Node& node = g_board.nodes[n];
+				if (!g_looked.count(TacSpotOf(node)))
+				{
+					TacGround(node);
+					if (g_shutHexes.count(TacSpotOf(node))) { g_taken[n] = 1; again = true; continue; }
+				}
+				int from = g_came[n];
+				TacRoom(g_board.nodes[from]);
+				TacRoom(node);
+				if (TacPass(from, n)) continue;
+				for (int& next : node.next) if (next == from) next = -1;
+				for (int& next : g_board.nodes[from].next) if (next == n) next = -1;
 				again = true;
 			}
 	}
@@ -431,7 +544,8 @@ static void TacMuster()
 // Whether something that stops a bullet stands on the line (LineBlocked's list; people do not count: a
 // board game has no "in the line of fire"). The game allows itself only so many casts a frame and answers
 // "nothing met" beyond (0x008D6D50, the time used at 0x010F2A84): that count is put back round each.
-static bool TacWall(TESObjectCELL* cell, NavPoint from, const NavPoint& to, float shy)	// shy: what stands this close to the end is not in the way
+// shy: what stands this close to the end is not in the way. body: for somebody walking, who opens a door that is shut (not a locked one). where: what was met.
+static bool TacWall(TESObjectCELL* cell, NavPoint from, const NavPoint& to, float shy, bool body, NavPoint* where)
 {
 	float dir[3] = { to.x - from.x, to.y - from.y, to.z - from.z }, length = sqrtf(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
 	if (length < 1) return false;
@@ -444,7 +558,9 @@ static bool TacWall(TESObjectCELL* cell, NavPoint from, const NavPoint& to, floa
 		if (!RayCast(cell, &from.x, &to.x, &hit)) break;
 		if (hypotf(hypotf(to.x - hit.pos[0], to.y - hit.pos[1]), to.z - hit.pos[2]) < shy) break;
 		UInt8 type = hit.ref && hit.ref->baseForm ? hit.ref->baseForm->typeID : 0;
-		wall = ((hit.layer >= 1 && hit.layer <= 4) || hit.layer == 9 || hit.layer == 10 || hit.layer == 13 || hit.layer == 17) && type != kForm_NPC && type != kForm_Creature;
+		wall = ((hit.layer >= 1 && hit.layer <= 4) || hit.layer == 9 || hit.layer == 10 || hit.layer == 13 || hit.layer == 17) && type != kForm_NPC && type != kForm_Creature
+			&& !(body && type == kForm_Door && Condition("GetOpenState", hit.ref) != 1 && Condition("GetLocked", hit.ref) == 0);
+		if (wall && where) *where = { hit.pos[0], hit.pos[1], hit.pos[2] };
 		from = { hit.pos[0] + dir[0] / length * 8, hit.pos[1] + dir[1] / length * 8, hit.pos[2] + dir[2] / length * 8 };
 	}
 	*used = was;
@@ -520,7 +636,7 @@ static bool TacGo(TESObjectREFR* ref, int node, UInt32 then, TESObjectREFR* use 
 	if (node < 0 || node >= (int)g_reach.size() || g_reach[node] == INT_MAX) { if (ref == Player()) HudLog("There is no way there."); return false; }
 	if (g_reach[node] > c->ap) { if (ref == Player()) HudLog("Not enough action points."); return false; }
 	std::vector<int> path = tac::Board::Path(node, g_came);
-	std::vector<NavPoint> way = g_board.Walk(TacAt(ref), path, g_taken);
+	std::vector<NavPoint> way = TacWay(ref, path);
 	if (way.empty()) way.push_back(g_board.nodes[node].at);
 	Log("tactics: %08X goes to hex (%d %d) at (%.0f %.0f %.0f), %d AP of %.0f, %d leg(s)", ref->refID, g_board.nodes[node].hex.q, g_board.nodes[node].hex.r, way.back().x, way.back().y, way.back().z,
 		g_reach[node], c->ap, (int)way.size());
@@ -534,6 +650,8 @@ static bool TacGo(TESObjectREFR* ref, int node, UInt32 then, TESObjectREFR* use 
 	g_act.first = path[path.size() > 1 ? 1 : 0];
 	g_act.stepAt = g_act.firstAt = GetTickCount();
 	g_act.at[0] = g_act.from[0] = ref->posX; g_act.at[1] = g_act.from[1] = ref->posY;
+	NavPoint last = TacAt(ref);
+	for (const NavPoint& p : way) { g_act.length += tac::Flat(last, p); last = p; }
 	if (ref == Player()) { g_pan[0] = g_pan[1] = 0; WalkPath(way); return true; }
 	TacGuard guard;
 	g_tacTurner = nullptr;
@@ -547,7 +665,7 @@ static bool TacGo(TESObjectREFR* ref, int node, UInt32 then, TESObjectREFR* use 
 }
 
 // A shut door on the walker's next stretch is opened by the walker, who waits for it; true while one is there. (The player's walk has its own: FollowGoal.)
-static bool TacDoors(TESObjectREFR* ref)
+static bool TacDoors(TESObjectREFR* ref, DWORD now)
 {
 	bool shut = false;
 	NavPoint next;
@@ -568,7 +686,6 @@ static bool TacDoors(TESObjectREFR* ref)
 		if (state != 3 && state != 2) continue;	// closed, or on its way open
 		shut = true;
 		static std::map<UInt32, DWORD> asked;
-		DWORD now = GetTickCount();
 		if (state == 3 && now - asked[door->refID] > 3000 && now - g_act.firstAt < 6000)	// not for ever: one may be shut for good
 		{
 			asked[door->refID] = now;
@@ -585,14 +702,37 @@ static bool TacDoors(TESObjectREFR* ref)
 	return shut;
 }
 
+// A door has swung since the way was planned, and its leaf stands somewhere else: the rest of the way is planned again.
+static void TacReplan(TESObjectREFR* ref)
+{
+	NavPoint to = g_board.nodes[g_act.node].at;
+	TacBuild(Player(), kTacBoard);
+	TacMuster();
+	g_act.node = g_act.first = (std::max)(0, g_board.Find(to));
+	if (g_reach[g_act.node] == INT_MAX) return;	// on as it was meant
+	std::vector<int> path = tac::Board::Path(g_act.node, g_came);
+	std::vector<NavPoint> way = TacWay(ref, path);
+	if (way.empty()) return;
+	g_act.first = path[path.size() > 1 ? 1 : 0];
+	Log("tactics:   %08X goes on by another way, %d leg(s): a door has moved", ref->refID, (int)way.size());
+	if (ref == Player()) { WalkPath(way); return; }
+	TacGuard guard;
+	g_tacWalk.way = way;
+	g_tacWalk.next = 0;
+	g_tacWalk.nearest = 1e9f;
+	g_tacWalk.nearerAt = GetTickCount();
+}
+
 static bool TacWalkStep(TESObjectREFR* ref, DWORD now)	// true: the walk is over
 {
 	bool player = ref == Player(), walking = Walking();
 	if (!player) { TacGuard guard; walking = g_tacWalk.who == ref; }
 	if (walking)
 	{
+		static DWORD doorsNext = 0;
+		if ((int)(now - doorsNext) >= 0) { doorsNext = now + 200; if (TacDoorsAt() != g_doorsAt) TacReplan(ref); }
 		if (Distance2D(ref, g_act.at[0], g_act.at[1]) > 12) { g_act.at[0] = ref->posX; g_act.at[1] = ref->posY; g_act.stepAt = now; }
-		if (!player) { TacDoors(ref); TacLookAt(ref); }
+		if (!player) { TacDoors(ref, now); TacLookAt(ref); }
 		int action = AnimAction(ref);
 		if ((action == 10 || action == 13) && now - g_act.firstAt < 6000) g_act.stepAt = now;	// staggered, or an idle playing out: its legs come free by themselves
 		if (now - g_act.stepAt < (player ? 4000UL : 1500UL) && (player || g_tacWalk.dodges < 5)) return false;
@@ -608,7 +748,7 @@ static bool TacWalkStep(TESObjectREFR* ref, DWORD now)	// true: the walk is over
 	const tac::Node& first = g_board.nodes[g_act.first];
 	NavPoint on = { first.at.x, first.at.y, first.at.z + first.up };
 	if (Distance2D(ref, g_act.from[0], g_act.from[1]) < 45 && Distance2D(ref, g_board.nodes[g_act.node].at.x, g_board.nodes[g_act.node].at.y) > 45 && AnimAction(ref) == -1 && Condition("GetKnockedState", ref) == 0
-		&& (player ? !TacWall(ref->parentCell, { ref->posX, ref->posY, ref->posZ + 60 }, { on.x, on.y, on.z + 60 }, 0) : !TacDoors(ref)))
+		&& (player ? !TacWall(ref->parentCell, { ref->posX, ref->posY, ref->posZ + 60 }, { on.x, on.y, on.z + 60 }, 0) : !TacDoors(ref, now)))
 	{
 		char line[64];
 		sprintf(line, "SetPos x %.0f", on.x); RunConsoleLine(line, ref);
@@ -619,7 +759,7 @@ static bool TacWalkStep(TESObjectREFR* ref, DWORD now)	// true: the walk is over
 	if (player) WalkStop(); else TacHalt();
 	const tac::Node& to = g_board.nodes[g_act.node];
 	float off = Distance2D(ref, to.at.x, to.at.y);
-	Log("tactics:   %08X %s, %.0f from the hex's middle", ref->refID, walking ? "is stuck" : "is there", off);
+	Log("tactics:   %08X %s, %.0f from the hex's middle; %.0f units in %.1f s, %d dodge(s)", ref->refID, walking ? "is stuck" : "is there", off, g_act.length, (now - g_act.firstAt) / 1000.0f, player ? 0 : g_tacWalk.dodges);
 	if (off > (walking ? tac::kHex / 2 : 45))
 	{
 		// Something the map does not know stood in the way: the points for the rest of it come back, and the
@@ -1065,6 +1205,8 @@ static bool TacBegin()
 	g_tacSpare.clear();
 	g_shutHexes.clear();
 	g_looked.clear();
+	g_room.clear();
+	g_steps.clear();
 	WalkStop();
 	for (auto& r : g_refs) if (r.second != Player()) TacJoin(r.second);
 	Log("tactics: a fight of %d", (int)g_refs.size());
@@ -1282,7 +1424,7 @@ static void TacPaint()
 			if (can)
 			{
 				NavPoint from = TacAt(Player());
-				for (NavPoint p : g_board.Walk(from, tac::Board::Path(hover, g_came), g_taken))
+				for (NavPoint p : TacWay(Player(), tac::Board::Path(hover, g_came)))
 				{
 					int on = g_board.Find(p);
 					if (on >= 0) p.z += g_board.nodes[on].up;
